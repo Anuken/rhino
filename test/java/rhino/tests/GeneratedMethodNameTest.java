@@ -85,7 +85,7 @@ public class GeneratedMethodNameTest {
             final Throwable t = new RuntimeException();
             // remove prefix and suffix of method name
             var frames = t.getStackTrace();
-            for (int i = 0; i < 10; i++) {
+            for (int i = 0; i < frames.length; i++) {
                 if (!frames[i].getClassName().startsWith("rhino.gen")) {
                     continue;
                 }
