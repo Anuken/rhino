@@ -166,8 +166,6 @@ final class JavaMethod extends JavaMember {
         private Likely likely;
         private int misses;
         private ResolvedOverload overload;
-        // only set by compiled code
-        private ExecutableBox[] methods;
         private TypeInfo mappedType;
         private Map<VariableTypeInfo, TypeInfo> mapping;
     }
@@ -428,7 +426,9 @@ final class JavaMethod extends JavaMember {
             return methods[0];
         }
         ResolvedOverload overload = site.overload;
-        if (overload == null || !matches(f, start, count, overload)) {
+        if (overload == null
+                || overload.methods != methods
+                || !matches(f, start, count, overload)) {
             overload = null;
             ResolvedOverload[] known = function.overloadCache;
             if (known != null) {
@@ -889,7 +889,7 @@ final class JavaMethod extends JavaMember {
             return methods[0];
         }
         ResolvedOverload overload = site.overload;
-        if (overload == null || site.methods != methods || !matches(args, overload)) {
+        if (overload == null || overload.methods != methods || !matches(args, overload)) {
             overload = null;
             ResolvedOverload[] known = function.overloadCache;
             if (known != null) {
@@ -897,7 +897,6 @@ final class JavaMethod extends JavaMember {
                     if (matches(args, candidate)) {
                         overload = candidate;
                         site.overload = candidate;
-                        site.methods = methods;
                         break;
                     }
                 }

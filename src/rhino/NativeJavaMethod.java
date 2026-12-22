@@ -231,7 +231,7 @@ public class NativeJavaMethod extends BaseFunction {
             }
             int index = findFunction(cx, methods, args);
             if (isCacheable(args)) {
-                cacheOverload(new ResolvedOverload(args, index));
+                cacheOverload(new ResolvedOverload(methods, args, index));
             }
             return index;
         }
@@ -601,10 +601,13 @@ public class NativeJavaMethod extends BaseFunction {
 }
 
 class ResolvedOverload {
+    /** The methods that index is in, so that a call site can't use it for those of another function. */
+    final ExecutableBox[] methods;
     final Class<?>[] types;
     final int index;
 
-    ResolvedOverload(Object[] args, int index) {
+    ResolvedOverload(ExecutableBox[] methods, Object[] args, int index) {
+        this.methods = methods;
         this.index = index;
         types = new Class<?>[args.length];
         for (int i = 0, l = args.length; i < l; i++) {

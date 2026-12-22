@@ -130,6 +130,33 @@ public class JavaSiteTest {
         }
     }
 
+    /** More overloads of the same name than {@link Overloads}, so the same index is another method. */
+    public static class MoreOverloads {
+        public String of(int value) {
+            return "more int";
+        }
+
+        public String of(Object value) {
+            return "more object";
+        }
+
+        public String of(String value) {
+            return "more string";
+        }
+
+        public String of(boolean value) {
+            return "more boolean";
+        }
+
+        public String of(List<?> value) {
+            return "more list";
+        }
+
+        public String of(double a, double b) {
+            return "more doubles";
+        }
+    }
+
     public static class Box<T> {
         public T value;
         public List<T> list = new ArrayList<>();
@@ -169,8 +196,8 @@ public class JavaSiteTest {
             var scope = new ImporterTopLevel(cx);
             for (Class<?> cl :
                     new Class<?>[] {
-                        Fields.class, Other.class, Overloads.class, Box.class, Boxes.class,
-                        Arrays.class
+                        Fields.class, Other.class, Overloads.class, MoreOverloads.class, Box.class,
+                        Boxes.class, Arrays.class
                     }) {
                 scope.defineProperty(
                         cl.getSimpleName(),
@@ -280,6 +307,10 @@ public class JavaSiteTest {
                 "int 1|floats 1.5 2.0|InternalError|int 7",
                 "return i == 0 ? o.of(1) : i == 1 ? o.of(1.5, 2) : i == 2 ? o.of(1, 2, 3) : o.of(7)");
         check("all 0|all 1|all 2|all 3", "return o.all.apply(o, [1, 2, 3].slice(0, i))");
+        // an overload that a site found for one class isn't used for the methods of another
+        check(
+                "fields false|more object|fields false|more object",
+                "return [o, new MoreOverloads()][i % 2].of(x)");
         check(repeat("all 0,all 1,all 2"), "return [o.all(), o.all(i), o.all(i, x)].join()");
     }
 
