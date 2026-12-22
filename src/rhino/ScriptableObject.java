@@ -2390,6 +2390,12 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
      * @return the corresponding global scope
      */
     public static TopLevel getTopLevelScope(VarScope obj) {
+        if (obj instanceof ScopeObject) {
+            TopLevel topLevel = ((ScopeObject) obj).topLevel;
+            if (topLevel != null) {
+                return topLevel;
+            }
+        }
         for (; ; ) {
             VarScope parent = obj.getParentScope();
             if (parent == null) {

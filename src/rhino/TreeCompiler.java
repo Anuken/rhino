@@ -30,7 +30,6 @@ final class TreeCompiler {
     private final CompilerEnvirons env;
     private final ScriptNode function;
     private final boolean isFunction;
-    private final boolean activation;
     private final Object[] regExps, templates;
     private final int varCount;
 
@@ -41,7 +40,10 @@ final class TreeCompiler {
     private final IdentityHashMap<Node, Integer> localBlocks = new IdentityHashMap<>();
     // for each constant initialized once, the index of the variable that tells if it is, counted
     // from the end of the variables and temporaries
+    // variables that tell if constants set in several places are initialized
     private final HashMap<Integer, Integer> initializedVars = new HashMap<>();
+    // constants that are set somewhere
+    private final HashSet<Integer> constants = new HashSet<>();
     // variables that hold what USE_STACK nodes refer to, innermost last
     private final ArrayList<Integer> usedValues = new ArrayList<>();
 
@@ -66,12 +68,10 @@ final class TreeCompiler {
     private TreeCompiler(
             CompilerEnvirons env,
             ScriptNode function,
-            boolean activation,
             Object[] regExps,
             Object[] templates) {
         this.env = env;
         this.function = function;
-        this.activation = activation;
         this.regExps = regExps;
         this.templates = templates;
         isFunction = function instanceof FunctionNode;
@@ -84,14 +84,13 @@ final class TreeCompiler {
     static TreeFunction compile(
             CompilerEnvirons env,
             ScriptNode function,
-            boolean activation,
             Object[] regExps,
             Object[] templates) {
         if (function instanceof FunctionNode && ((FunctionNode) function).isGenerator()) {
             return null;
         }
         try {
-            return new TreeCompiler(env, function, activation, regExps, templates).compile();
+            return new TreeCompiler(env, function, regExps, templates).compile();
         } catch (UnsupportedException e) {
             return null;
         }
@@ -193,8 +192,7 @@ final class TreeCompiler {
                                     uninitialized ? UniqueTag.UNINITIALIZED : Undefined.instance);
                     emit(reset);
                     if (uninitialized && isConst(var)) {
-                        int index = initializedVar(var);
-                        fixups.add(() -> reset.initializedVar = frameSize + index);
+                        fixups.add(() -> reset.initializedVar = initializedVar(var));
                     }
                     break;
                 }
@@ -518,11 +516,7 @@ final class TreeCompiler {
 
     private int initializedVar(int constant) {
         Integer index = initializedVars.get(constant);
-        if (index == null) {
-            index = initializedVars.size();
-            initializedVars.put(constant, index);
-        }
-        return index;
+        return index == null ? -1 : frameSize + index;
     }
 
     private TreeNode expression(Node node) {
@@ -811,7 +805,7 @@ final class TreeCompiler {
 
             case Token.TYPEOFNAME:
                 {
-                    int var = isFunction && !activation ? function.getIndexForNameNode(node) : -1;
+                    int var = isFunction ? function.getIndexForNameNode(node) : -1;
                     return var == -1
                             ? new TreeExpressions.TypeOfName(node.getString())
                             : new TreeOperators.TypeOf(new TreeExpressions.GetVar(var));
@@ -882,14 +876,14 @@ final class TreeCompiler {
                     if (!isConst(var)) {
                         return new TreeExpressions.VarNotConst(value, varName(var));
                     }
+                    boolean strict = env.getLanguageVersion() >= Context.VERSION_ES6;
                     TreeExpressions.SetConstVar set =
-                            new TreeExpressions.SetConstVar(
-                                    var,
-                                    value,
-                                    varName(var),
-                                    env.getLanguageVersion() >= Context.VERSION_ES6);
-                    int index = initializedVar(var);
-                    fixups.add(() -> set.initializedVar = frameSize + index);
+                            new TreeExpressions.SetConstVar(var, value, varName(var), strict);
+                    // only old versions let loops set constants without resetting them
+                    if ((!constants.add(var) || !strict) && !initializedVars.containsKey(var)) {
+                        initializedVars.put(var, initializedVars.size());
+                    }
+                    fixups.add(() -> set.initializedVar = initializedVar(var));
                     return set;
                 }
 

@@ -168,6 +168,8 @@ final class TreeFunction {
 
     private void prepare(TreeFrame f, Object[] args) {
         if (activation) {
+            // some parameters may not be read from the activation
+            System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, paramCount));
             JSFunction function = (JSFunction) f.function;
             f.scope =
                     isArrow

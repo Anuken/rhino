@@ -272,7 +272,9 @@ final class TdzAnalysis {
             return;
         }
         ScriptNode fn = functionOf(scope);
-        boolean flattened = fn instanceof FunctionNode && !((FunctionNode) fn).requiresActivation();
+        boolean flattened =
+                fn instanceof FunctionNode
+                        && ((FunctionNode) fn).isFrameVariable(symbol.getName());
         Node init;
         if (flattened) {
             Node name = Node.newString(symbol.getName());
@@ -290,7 +292,10 @@ final class TdzAnalysis {
         } else {
             return;
         }
-        Node body = scope instanceof FunctionNode ? scope.getFirstChild() : scope;
+        Node body =
+                scope instanceof FunctionNode || type == Token.ARRAYCOMP
+                        ? scope.getFirstChild()
+                        : scope;
         body.addChildToFront(init);
     }
 

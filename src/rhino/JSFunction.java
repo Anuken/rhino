@@ -240,7 +240,7 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
             return constructClass(cx, nt, s, args);
         }
 
-        TreeFunction tree = descriptor.getTree();
+        TreeFunction tree = descriptor.getConstructorTree();
         ObjectSlotMap map = null;
         // built-in constructors create their result themselves
         var thisObj =
@@ -274,7 +274,7 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
                     descriptor.getConstructor().execute(cx, this, nt, s, null, args));
         }
         Scriptable thisObj = createObject(cx, s, nt);
-        TreeFunction tree = descriptor.getTree();
+        TreeFunction tree = descriptor.getConstructorTree();
         ObjectSlotMap map = tree != null ? tree.prepareInstance(thisObj) : null;
         ClassRuntime.initializeInstance(cx, s, thisObj, this);
         var res = descriptor.getConstructor().execute(cx, this, nt, s, thisObj, args);

@@ -8,8 +8,15 @@ import static rhino.ScriptableObject.UNINITIALIZED_CONST;
 public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
     private final VarScope parentScope;
 
+    /** The top level scope, or null if scopes of other classes are in between. */
+    final TopLevel topLevel;
+
     public ScopeObject(VarScope parentScope) {
         this.parentScope = parentScope;
+        topLevel =
+                parentScope instanceof ScopeObject
+                        ? ((ScopeObject) parentScope).topLevel
+                        : parentScope == null && this instanceof TopLevel ? (TopLevel) this : null;
     }
 
     @Override

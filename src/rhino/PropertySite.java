@@ -13,9 +13,10 @@ final class PropertySite {
     private static final ObjectLayout NONE = ObjectLayout.EMPTY.with("length", true);
 
     private final String name;
-    private final boolean isLength;
+    private final boolean isLength, callsGetters;
     // immutable, as other threads can run the same code
     private Entry entry = new Entry(null, 0, 0);
+    private Holder holder = new Holder(null, null, 0, 0);
     private Addition addition = new Addition(null, null, null, 0, 0);
 
     /** Where the property is in objects with a layout. */
@@ -26,10 +27,12 @@ final class PropertySite {
         final int misses;
         final Scriptable prototype;
         final Slot<?> slot;
+        // the slot instead if it has a getter
+        final AccessorSlot accessor;
         final int version;
 
         Entry(ObjectLayout layout, int index, int misses) {
-            this(layout, index, null, null, 0, misses);
+            this(layout, index, null, null, null, 0, misses);
         }
 
         Entry(
@@ -37,12 +40,14 @@ final class PropertySite {
                 int index,
                 Scriptable prototype,
                 Slot<?> slot,
+                AccessorSlot accessor,
                 int version,
                 int misses) {
             this.layout = layout;
             this.index = index;
             this.prototype = prototype;
             this.slot = slot;
+            this.accessor = accessor;
             this.version = version;
             this.misses = misses;
         }
@@ -65,8 +70,29 @@ final class PropertySite {
         }
     }
 
+    /** The slot of the property if it's in a function or a built-in object. */
+    private static final class Holder {
+        final ScriptableObject object;
+        final Slot<?> slot;
+        final int version;
+        final int misses;
+
+        Holder(ScriptableObject object, Slot<?> slot, int version, int misses) {
+            this.object = object;
+            this.slot = slot;
+            this.version = version;
+            this.misses = misses;
+        }
+    }
+
     PropertySite(String name) {
+        this(name, true);
+    }
+
+    /** If callsGetters is false, {@link #get} fails for properties with getters. */
+    PropertySite(String name, boolean callsGetters) {
         this.name = name;
+        this.callsGetters = callsGetters;
         isLength = name.equals("length");
     }
 
@@ -84,7 +110,10 @@ final class PropertySite {
                         : slots == SlotMapOwner.EMPTY_SLOT_MAP && object.hasPlainProperties())) {
             layout = NONE;
         } else {
-            return object.getPlainProperty(f, name);
+            Holder holder = this.holder;
+            return holder.object == object && holder.version == SlotMapOwner.bindingsVersion
+                    ? holder.slot.read(f)
+                    : findInHolder(f, object, holder.misses);
         }
         Entry entry = this.entry;
         if (entry.layout == layout) {
@@ -93,7 +122,12 @@ final class PropertySite {
             } else if (entry.version == SlotMapOwner.bindingsVersion
                     && entry.prototype == object.prototypeObject) {
                 Slot<?> slot = entry.slot;
-                return slot != null ? slot.read(f) : Undefined.instance;
+                if (slot != null) {
+                    return slot.read(f);
+                }
+                return entry.accessor == null
+                        ? Undefined.instance
+                        : callGetter(f, entry.accessor, object);
             }
         }
         int index = layout.indexOf(name);
@@ -105,7 +139,13 @@ final class PropertySite {
         }
         if (entry.misses < MAX_MISSES) {
             Slot<?> slot = findInherited(object);
+            AccessorSlot accessor = null;
+            if (slot instanceof AccessorSlot) {
+                accessor = (AccessorSlot) slot;
+                slot = null;
+            }
             if (slot != null
+                    || accessor != null
                     || isAbsentFromPrototypes(object)
                             && !f.cx.hasFeature(Context.FEATURE_STRICT_MODE)) {
                 this.entry =
@@ -114,12 +154,87 @@ final class PropertySite {
                                 -1,
                                 object.prototypeObject,
                                 slot,
+                                accessor,
                                 SlotMapOwner.bindingsVersion,
                                 entry.misses + 1);
-                return slot != null ? slot.read(f) : Undefined.instance;
+                return slot != null
+                        ? slot.read(f)
+                        : accessor != null
+                                ? callGetter(f, accessor, object)
+                                : Undefined.instance;
             }
         }
-        return object.getPlainProperty(f, name);
+        return find(f, object);
+    }
+
+    private Object findInHolder(TreeFrame f, ScriptableObject object, int misses) {
+        // properties of other objects are added and removed more often
+        if (misses < MAX_MISSES
+                && !(object instanceof NativeObject)
+                && object.hasPlainProperties()) {
+            Slot<?> slot = object.watch(name);
+            if (slot != null && isPlain(slot)) {
+                holder = new Holder(object, slot, SlotMapOwner.bindingsVersion, misses + 1);
+            }
+        }
+        return find(f, object);
+    }
+
+    private static boolean isPlain(Slot<?> slot) {
+        return slot.getClass() == StandardSlot.class
+                || slot instanceof LazyLoadSlot && !(slot.stored() instanceof LazilyLoadedCtor);
+    }
+
+    private Object find(TreeFrame f, ScriptableObject object) {
+        Object value = object.getPlainProperty(f, name);
+        if (value == Scriptable.NOT_FOUND && callsGetters) {
+            AccessorSlot accessor = findAccessor(object);
+            if (accessor != null) {
+                return callGetter(f, accessor, object);
+            }
+        }
+        return value;
+    }
+
+    /** Returns the slot of the property if it has a getter or setter, or null. */
+    private AccessorSlot findAccessor(ScriptableObject object) {
+        while (object.hasPlainProperties()) {
+            Slot<?> slot = object.getMap().query(name, 0);
+            if (slot != null) {
+                return slot.getClass() == AccessorSlot.class ? (AccessorSlot) slot : null;
+            }
+            Scriptable prototype = object.prototypeObject;
+            if (!(prototype instanceof ScriptableObject)) {
+                break;
+            }
+            object = (ScriptableObject) prototype;
+        }
+        return null;
+    }
+
+    /** Returns the result of a getter, or NOT_FOUND if it isn't a script function. */
+    private static Object callGetter(TreeFrame f, AccessorSlot slot, ScriptableObject object) {
+        if (slot.getter instanceof AccessorSlot.FunctionGetter) {
+            Object getter = ((AccessorSlot.FunctionGetter) slot.getter).target;
+            if (getter instanceof JSFunction) {
+                return TreeCalls.invoke(f, (JSFunction) getter, object, ScriptRuntime.emptyArgs);
+            }
+        }
+        return Scriptable.NOT_FOUND;
+    }
+
+    /** Calls the setter of the property, or returns false if it isn't a script function. */
+    boolean callSetter(TreeFrame f, ScriptableObject object, Object value, double num) {
+        AccessorSlot slot = findAccessor(object);
+        if (slot != null && slot.setter instanceof AccessorSlot.FunctionSetter) {
+            Object setter = ((AccessorSlot.FunctionSetter) slot.setter).target;
+            if (setter instanceof JSFunction) {
+                Object[] args = {TreeNode.box(value, num)};
+                TreeCalls.invoke(f, (JSFunction) setter, object, args);
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Returns the slot of a plain property of a prototype, or null. */
@@ -129,9 +244,7 @@ final class PropertySite {
                 && ((ScriptableObject) prototype).hasPlainProperties()) {
             Slot<?> slot = ((ScriptableObject) prototype).watch(name);
             if (slot != null) {
-                return slot.getClass() == StandardSlot.class
-                                || slot instanceof LazyLoadSlot
-                                        && !(slot.stored() instanceof LazilyLoadedCtor)
+                return isPlain(slot) || callsGetters && slot.getClass() == AccessorSlot.class
                         ? slot
                         : null;
             }

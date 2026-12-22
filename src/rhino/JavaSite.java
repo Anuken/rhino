@@ -10,8 +10,12 @@ package rhino;
 final class JavaSite {
     private static final int MAX_ENTRIES = 6;
 
+    // on iOS, reading fields of other classes checks if they're initialized
+    private static final Object JAVA = TreeNode.JAVA;
+
     private final String name;
     private final boolean call;
+    private Plain plain;
     private Entry first;
     private int entries;
 
@@ -19,6 +23,17 @@ final class JavaSite {
     JavaSite(String name, boolean call) {
         this.name = name;
         this.call = call;
+    }
+
+    /** The last class of objects without wrappers. */
+    private static final class Plain {
+        final PlainClass type;
+        final JavaMember member;
+
+        Plain(PlainClass type, JavaMember member) {
+            this.type = type;
+            this.member = member;
+        }
     }
 
     private static final class Entry {
@@ -40,22 +55,51 @@ final class JavaSite {
      * frame, or null if only the general code can handle the object.
      */
     JavaMember find(TreeFrame f, Object object) {
-        JavaMembers members;
-        Class<?> wrapperClass;
-        if (object == TreeNode.JAVA) {
-            members = f.javaClass.members;
-            wrapperClass = NativeJavaObject.class;
+        if (object == null) {
+            return null;
+        } else if (object == JAVA) {
             f.javaObject = f.java;
             f.javaWrapper = null;
-        } else if (object instanceof NativeJavaObject) {
+            Plain plain = this.plain;
+            if (plain != null && plain.type == f.javaClass) {
+                return plain.member;
+            }
+        } else {
+            Entry entry = first;
+            if (entry != null && entry.wrapperClass == object.getClass()) {
+                NativeJavaObject wrapper = (NativeJavaObject) object;
+                if (entry.members == wrapper.members) {
+                    f.javaObject = wrapper.javaObject;
+                    f.javaWrapper = wrapper;
+                    return entry.member;
+                }
+            }
+        }
+        return search(f, object);
+    }
+
+    private JavaMember search(TreeFrame f, Object object) {
+        if (object != JAVA) {
+            if (!(object instanceof NativeJavaObject)) {
+                return null;
+            }
             NativeJavaObject wrapper = (NativeJavaObject) object;
-            members = wrapper.members;
-            wrapperClass = wrapper.getClass();
             f.javaObject = wrapper.javaObject;
             f.javaWrapper = wrapper;
-        } else {
+            return search(f, wrapper.members, wrapper.getClass());
+        }
+        PlainClass type = f.javaClass;
+        if (type.componentType != null) {
             return null;
         }
+        JavaMember member = search(f, type.members, NativeJavaObject.class);
+        if (member != null) {
+            plain = new Plain(type, member);
+        }
+        return member;
+    }
+
+    private JavaMember search(TreeFrame f, JavaMembers members, Class<?> wrapperClass) {
         for (Entry e = first; e != null; e = e.next) {
             if (e.members == members && e.wrapperClass == wrapperClass) {
                 return e.member;

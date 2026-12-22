@@ -4,6 +4,7 @@
 
 package rhino;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import rhino.lc.member.ExecutableBox;
@@ -12,7 +13,7 @@ import rhino.lc.type.TypeInfo;
 import rhino.lc.type.TypeInfoFactory;
 import rhino.lc.type.VariableTypeInfo;
 
-/** Calls one Java method from {@link TreeFunction} code. */
+/** Calls one Java method or constructor from {@link TreeFunction} code. */
 final class JavaMethod extends JavaMember {
     private static final int VOID = 0,
             BOOLEAN = 1,
@@ -29,9 +30,28 @@ final class JavaMethod extends JavaMember {
 
     private static final int MAX_ARGS = 32;
 
+    /** After that many different overloads, a call no longer guesses which one is next. */
+    private static final int MAX_MISSES = 16;
+
+    // on iOS, reading fields of other classes checks if they're initialized
+    private static final Object NUMBER = TreeNode.NUMBER,
+            INTEGER = TreeNode.INTEGER,
+            JAVA = TreeNode.JAVA,
+            TRUE = TreeNode.TRUE,
+            FALSE = TreeNode.FALSE,
+            UNDEFINED = TreeNode.UNDEFINED;
+    private static final Class<?> DOUBLE_CLASS = Double.class,
+            INTEGER_CLASS = Integer.class,
+            STRING_CLASS = String.class,
+            FUNCTION_CLASS = JSFunction.class,
+            BOOLEAN_CLASS = Boolean.class,
+            WRAPPER_CLASS = NativeJavaObject.class;
+
     private final ExecutableBox method;
     private final TypeInfo[] types;
     private final Class<?>[] classes;
+    // the last classes of arguments that were instances of these
+    private final Class<?>[] lastClasses;
     private final byte[] kinds;
     private final TypeInfo returnType;
     private final int returnKind;
@@ -52,18 +72,23 @@ final class JavaMethod extends JavaMember {
         varArgs = method.isVarArgs();
         kinds = new byte[types.length];
         classes = new Class<?>[types.length];
+        lastClasses = new Class<?>[types.length];
         boolean generic = false;
         for (int i = 0; i < types.length; i++) {
             classes[i] = types[i].asClass();
             kinds[i] = (byte) kind(classes[i]);
-            generic |=
-                    types[i] instanceof VariableTypeInfo
-                            || types[i] instanceof ParameterizedTypeInfo
-                            || types[i].isArray();
+            generic |= types[i] instanceof VariableTypeInfo || types[i].isArray();
         }
         this.generic = generic;
         caller = MethodCaller.instance;
-        handle = caller == null ? 0 : caller.prepare(method.asMethod());
+        if (caller == null) {
+            handle = 0;
+        } else {
+            handle =
+                    method.isMethod()
+                            ? caller.prepare(method.asMethod())
+                            : caller.prepareConstructor(method.asConstructor());
+        }
     }
 
     static {
@@ -103,8 +128,26 @@ final class JavaMethod extends JavaMember {
         return result;
     }
 
+    /** What the next call from the same place probably calls. */
+    private static final class Likely {
+        final ExecutableBox[] methods;
+        final JavaMethod method;
+        final boolean isSuper;
+        // of the arguments if there are overloads
+        final Class<?>[] types;
+
+        Likely(NativeJavaMethod function, JavaMethod method, ResolvedOverload overload) {
+            methods = function.methods;
+            this.method = method;
+            isSuper = function.isSuper();
+            types = methods.length == 1 ? null : overload.types;
+        }
+    }
+
     /** What one call in the source remembers. */
     static final class Site {
+        private Likely likely;
+        private int misses;
         private ResolvedOverload overload;
         private TypeInfo mappedType;
         private Map<VariableTypeInfo, TypeInfo> mapping;
@@ -116,48 +159,29 @@ final class JavaMethod extends JavaMember {
         NativeJavaObject wrapper = f.javaWrapper;
         PlainClass type = f.javaClass;
         // the first register is for the target
-        int count = args.length, base = f.registers, start = base + 1;
-        f.reserveRegisters(start + count);
-        for (int i = 0; i < count; i++) {
-            Object value = args[i].evalJava(f);
-            int register = start + i;
-            if (value == TreeNode.NUMBER || value == TreeNode.INTEGER) {
-                value = TreeNode.NUMBER;
-                f.registerNums[register] = f.num;
-            } else if (value == TreeNode.JAVA) {
-                value = f.java;
-                // tells objects that aren't script values apart
-                f.registerNums[register] = 1;
-            } else {
-                f.registerNums[register] = 0;
+        int count = args.length, start = f.registers + 1;
+        Likely likely = site.likely;
+        if (likely != null && likely.methods == function.methods && start < REGISTERS.length) {
+            JavaMethod java = likely.method;
+            if (java.evaluateRegisters(f, args, start, likely.types)) {
+                return java.callRegisters(f, target, start, !likely.isSuper);
             }
-            f.registerValues[register] = value;
-        }
-        f.registers = base;
-
-        ExecutableBox[] methods = function.methods;
-        ExecutableBox method = null;
-        if (methods.length == 1) {
-            method = methods[0];
         } else {
-            ResolvedOverload overload = site.overload;
-            if (overload == null || !matches(f, start, count, overload)) {
-                overload = null;
-                ResolvedOverload[] known = function.overloadCache;
-                if (known != null) {
-                    for (ResolvedOverload candidate : known) {
-                        if (matches(f, start, count, candidate)) {
-                            overload = candidate;
-                            site.overload = candidate;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (overload != null && overload.index >= 0) {
-                method = methods[overload.index];
-            }
+            evaluate(f, args, start);
         }
+        return call(f, function, target, wrapper, type, start, count, site);
+    }
+
+    private static Object call(
+            TreeFrame f,
+            NativeJavaMethod function,
+            Object target,
+            NativeJavaObject wrapper,
+            PlainClass type,
+            int start,
+            int count,
+            Site site) {
+        ExecutableBox method = select(f, function, start, count, site);
         if (method != null) {
             JavaMethod java = of(method);
             if (java.types.length == count && !java.varArgs) {
@@ -169,6 +193,10 @@ final class JavaMethod extends JavaMember {
                                     : mapping(f, type.type, site);
                 }
                 if (java.handle != 0 && start < REGISTERS.length && count <= MAX_ARGS) {
+                    if (!java.generic && site.misses < MAX_MISSES) {
+                        site.misses++;
+                        site.likely = new Likely(function, java, site.overload);
+                    }
                     java.convertRegisters(f, start, mapping);
                     return java.callRegisters(f, target, start, !function.isSuper());
                 }
@@ -177,17 +205,189 @@ final class JavaMethod extends JavaMember {
             }
         }
 
-        Object[] values = new Object[count];
-        for (int i = 0; i < count; i++) {
-            int register = start + i;
-            values[i] = TreeNode.box(f.registerValues[register], f.registerNums[register]);
-            f.registerValues[register] = null;
-        }
+        Object[] values = takeArguments(f, start, count);
         Object thisObj = wrapper;
         if (wrapper == null) {
             thisObj = type.wrap(f.topLevel(), target);
         }
         return function.call(f.cx, f.scope, thisObj, values);
+    }
+
+    /** Creates an object of a Java class, returning it like {@link TreeNode#evalJava}. */
+    static Object construct(TreeFrame f, NativeJavaClass type, TreeNode[] args, Site site) {
+        int count = args.length, start = f.registers + 1;
+        evaluate(f, args, start);
+        ExecutableBox constructor =
+                type.isConstructable() ? select(f, type.members.ctors, start, count, site) : null;
+        if (constructor != null) {
+            JavaMethod java = of(constructor);
+            if (java.types.length == count && !java.varArgs) {
+                Object object;
+                if (java.handle != 0 && start < REGISTERS.length && count <= MAX_ARGS) {
+                    java.convertRegisters(f, start, null);
+                    object = java.createFromRegisters(f, start);
+                } else {
+                    Object[] values = java.convert(f, start, null);
+                    object = constructor.newInstance(values);
+                    Arrays.fill(values, null);
+                }
+                return java.toScriptObject(f, object);
+            }
+        }
+        return type.construct(f.cx, f.scope, takeArguments(f, start, count));
+    }
+
+    private Object toScriptObject(TreeFrame f, Object object) {
+        PlainClass plain = plainClass;
+        WrapFactory factory = f.cx.getWrapFactory();
+        if (plain != null && plain.factory == factory) {
+            f.java = object;
+            f.javaClass = plain;
+            return JAVA;
+        }
+        Scriptable wrapped = factory.wrapNewObject(f.cx, f.topLevel(), object);
+        if (PlainClass.isPlain(wrapped, object)) {
+            plainClass = new PlainClass(factory, (NativeJavaObject) wrapped, TypeInfo.NONE);
+        }
+        return wrapped;
+    }
+
+    /** Evaluates arguments to registers. */
+    private static void evaluate(TreeFrame f, TreeNode[] args, int start) {
+        int base = f.registers;
+        f.reserveRegisters(start + args.length);
+        for (int i = 0; i < args.length; i++) {
+            Object value = args[i].evalJava(f);
+            int register = start + i;
+            if (value == NUMBER || value == INTEGER) {
+                value = NUMBER;
+                f.registerNums[register] = f.num;
+            } else if (value == JAVA) {
+                value = f.java;
+                // tells objects that aren't script values apart
+                f.registerNums[register] = 1;
+            } else {
+                f.registerNums[register] = 0;
+            }
+            f.registerValues[register] = value;
+        }
+        f.registers = base;
+    }
+
+    /**
+     * Evaluates arguments to registers and converts them like {@link #convertRegisters}. If types
+     * is not null, the arguments must match it like {@link ResolvedOverload#types}. If they don't,
+     * this returns false, with registers as {@link #evaluate} leaves them.
+     */
+    private boolean evaluateRegisters(TreeFrame f, TreeNode[] args, int start, Class<?>[] types) {
+        int base = f.registers;
+        f.reserveRegisters(start + args.length);
+        boolean converted = true, matches = true;
+        for (int i = 0; i < args.length; i++) {
+            Object value = args[i].evalJava(f);
+            int register = start + i, kind = kinds[i];
+            Class<?> type;
+            if (value == NUMBER || value == INTEGER) {
+                double num = f.num;
+                f.registerNums[register] = num;
+                value = NUMBER;
+                type = DOUBLE_CLASS;
+                if (kind == INT && JavaField.isInt(num)) {
+                    f.registerLongs[register] = (int) num;
+                } else {
+                    converted &= kind == FLOAT || kind == DOUBLE;
+                }
+            } else if (value == null) {
+                f.registerNums[register] = 0;
+                type = null;
+                converted &= kind == OBJECT;
+            } else if (value == TRUE || value == FALSE) {
+                f.registerNums[register] = 0;
+                type = BOOLEAN_CLASS;
+                converted &= kind == BOOLEAN;
+                f.registerLongs[register] = value == TRUE ? 1 : 0;
+            } else {
+                type = value.getClass();
+                double raw = 0;
+                if (value == JAVA) {
+                    value = f.java;
+                    type = value.getClass();
+                    raw = 1;
+                } else if (type == WRAPPER_CLASS) {
+                    Object object = ((NativeJavaObject) value).javaObject;
+                    if (object != null) {
+                        value = object;
+                        type = object.getClass();
+                        raw = 1;
+                    }
+                } else if (type == DOUBLE_CLASS || type == INTEGER_CLASS) {
+                    raw = ((Number) value).doubleValue();
+                    value = NUMBER;
+                    type = DOUBLE_CLASS;
+                } else if (type != STRING_CLASS && types != null && value instanceof Wrapper) {
+                    matches = false;
+                }
+                f.registerNums[register] = raw;
+                if (value == NUMBER || raw == 0 && type != STRING_CLASS || kind != OBJECT) {
+                    converted = false;
+                } else if (type == STRING_CLASS) {
+                    converted &= classes[i] == STRING_CLASS;
+                } else if (type != lastClasses[i]) {
+                    if (classes[i].isInstance(value)) {
+                        lastClasses[i] = type;
+                    } else {
+                        converted = false;
+                    }
+                }
+            }
+            if (types != null && type != types[i]) {
+                matches &= type == DOUBLE_CLASS && types[i] == INTEGER_CLASS;
+            }
+            f.registerValues[register] = value;
+        }
+        f.registers = base;
+        if (matches && !converted) {
+            convertRegisters(f, start, null);
+        }
+        return matches;
+    }
+
+    private static Object[] takeArguments(TreeFrame f, int start, int count) {
+        Object[] values = new Object[count];
+        for (int i = 0; i < count; i++) {
+            int register = start + i;
+            Object value = f.registerValues[register];
+            values[i] =
+                    value != null && value.getClass().isArray()
+                            ? new NativeJavaArray(f.topLevel(), value)
+                            : TreeNode.box(value, f.registerNums[register]);
+            f.registerValues[register] = null;
+        }
+        return values;
+    }
+
+    /** Returns the overload to call with the arguments in registers, or null if it isn't known. */
+    private static ExecutableBox select(
+            TreeFrame f, NativeJavaMethod function, int start, int count, Site site) {
+        ExecutableBox[] methods = function.methods;
+        if (methods.length == 1) {
+            return methods[0];
+        }
+        ResolvedOverload overload = site.overload;
+        if (overload == null || !matches(f, start, count, overload)) {
+            overload = null;
+            ResolvedOverload[] known = function.overloadCache;
+            if (known != null) {
+                for (ResolvedOverload candidate : known) {
+                    if (matches(f, start, count, candidate)) {
+                        overload = candidate;
+                        site.overload = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        return overload != null && overload.index >= 0 ? methods[overload.index] : null;
     }
 
     private static Map<VariableTypeInfo, TypeInfo> mapping(TreeFrame f, TypeInfo type, Site site) {
@@ -214,7 +414,7 @@ final class JavaMethod extends JavaMember {
         for (int i = 0; i < count; i++) {
             Object value = f.registerValues[start + i];
             Class<?> type;
-            if (value == TreeNode.NUMBER) {
+            if (value == NUMBER) {
                 type = Double.class;
             } else if (value == null) {
                 type = null;
@@ -273,7 +473,7 @@ final class JavaMethod extends JavaMember {
                     }
                     break;
                 case BOOLEAN:
-                    if (value == TreeNode.TRUE || value == TreeNode.FALSE) {
+                    if (value == TRUE || value == FALSE) {
                         converted = value;
                     }
                     break;
@@ -282,7 +482,7 @@ final class JavaMethod extends JavaMember {
                         values[i] = null;
                         continue;
                     }
-                    if (value != TreeNode.NUMBER && !mapped) {
+                    if (value != NUMBER && !mapped) {
                         converted =
                                 num != 0
                                         ? classes[i].isInstance(value) ? value : null
@@ -293,11 +493,29 @@ final class JavaMethod extends JavaMember {
                     break;
             }
             if (converted == null) {
-                converted = convertSlowly(i, value, num, mapped ? mapping : null);
+                Map<VariableTypeInfo, TypeInfo> used = mapped ? mapping : null;
+                converted =
+                        value instanceof JSFunction
+                                ? convertFunction(i, (JSFunction) value, used)
+                                : convertSlowly(i, value, num, used);
             }
             values[i] = converted;
         }
         return values;
+    }
+
+    private Object convertFunction(
+            int i, JSFunction function, Map<VariableTypeInfo, TypeInfo> mapping) {
+        Class<?> cl = classes[i];
+        // set if functions need an adapter
+        if (lastClasses[i] == FUNCTION_CLASS) {
+            return NativeJavaObject.createInterfaceAdapter(cl, function);
+        }
+        Object converted = convertSlowly(i, function, 0, mapping);
+        if (converted != function && cl.isInterface()) {
+            lastClasses[i] = FUNCTION_CLASS;
+        }
+        return converted;
     }
 
     private Object convertSlowly(
@@ -326,7 +544,7 @@ final class JavaMethod extends JavaMember {
             switch (kinds[i]) {
                 case FLOAT:
                 case DOUBLE:
-                    if (value != TreeNode.NUMBER) {
+                    if (value != NUMBER) {
                         nums[register] =
                                 JavaField.isNumber(value)
                                         ? ((Number) value).doubleValue()
@@ -336,8 +554,8 @@ final class JavaMethod extends JavaMember {
                     break;
                 case BOOLEAN:
                     longs[register] =
-                            value == TreeNode.TRUE
-                                            || value != TreeNode.FALSE
+                            value == TRUE
+                                            || value != FALSE
                                                     && (Boolean)
                                                             convertSlowly(
                                                                     i, value, nums[register], null)
@@ -349,14 +567,17 @@ final class JavaMethod extends JavaMember {
                         break;
                     }
                     Object converted = null;
-                    if (value != TreeNode.NUMBER && mapping == null) {
+                    if (value != NUMBER && mapping == null) {
                         converted =
                                 nums[register] != 0
                                         ? classes[i].isInstance(value) ? value : null
                                         : JavaField.convert(value, classes[i]);
                     }
                     if (converted == null) {
-                        converted = convertSlowly(i, value, nums[register], mapping);
+                        converted =
+                                value instanceof JSFunction
+                                        ? convertFunction(i, (JSFunction) value, mapping)
+                                        : convertSlowly(i, value, nums[register], mapping);
                     }
                     registers[register] = converted;
                     break;
@@ -392,40 +613,74 @@ final class JavaMethod extends JavaMember {
             objects[start - 1] = target;
             args = REGISTERS[start - 1];
         }
-        Object result = null;
+        Object result = invokeGuarded(f, virtual, args, longs, doubles, objects);
+        for (int i = start - 1, end = start + types.length; i < end; i++) {
+            objects[i] = null;
+        }
+        return returnKind == OBJECT && result != null ? toScript(f, result, returnType) : result;
+    }
+
+    // On iOS, a method with a try block keeps all its variables in memory.
+    private Object invokeGuarded(
+            TreeFrame f,
+            boolean virtual,
+            int[] args,
+            long[] longs,
+            double[] doubles,
+            Object[] objects) {
         try {
-            switch (returnKind) {
-                case FLOAT:
-                case DOUBLE:
-                    f.num = caller.callDouble(handle, virtual, args, longs, doubles, objects);
-                    result = TreeNode.NUMBER;
-                    break;
-                case OBJECT:
-                    result = caller.callObject(handle, virtual, args, longs, doubles, objects);
-                    break;
-                default:
-                    long number = caller.callLong(handle, virtual, args, longs, doubles, objects);
-                    if (returnKind == VOID) {
-                        result = TreeNode.UNDEFINED;
-                    } else if (returnKind == BOOLEAN) {
-                        result = number != 0 ? TreeNode.TRUE : TreeNode.FALSE;
-                    } else if (returnKind == LONG) {
-                        result = number;
-                    } else {
-                        f.num = number;
-                        result = returnKind == INT ? TreeNode.INTEGER : TreeNode.NUMBER;
-                    }
-                    break;
-            }
+            return invoke(f, virtual, args, longs, doubles, objects);
         } catch (ContinuationPending e) {
             throw e;
         } catch (Throwable e) {
             throw Context.throwAsScriptRuntimeEx(e);
         }
-        for (int i = start - 1, end = start + types.length; i < end; i++) {
-            objects[i] = null;
+    }
+
+    private Object invoke(
+            TreeFrame f,
+            boolean virtual,
+            int[] args,
+            long[] longs,
+            double[] doubles,
+            Object[] objects) {
+        int kind = returnKind;
+        if (kind == FLOAT || kind == DOUBLE) {
+            f.num = caller.callDouble(handle, virtual, args, longs, doubles, objects);
+            return NUMBER;
+        } else if (kind == OBJECT) {
+            return caller.callObject(handle, virtual, args, longs, doubles, objects);
         }
-        return returnKind == OBJECT && result != null ? toScript(f, result, returnType) : result;
+        long number = caller.callLong(handle, virtual, args, longs, doubles, objects);
+        if (kind == VOID) {
+            return UNDEFINED;
+        } else if (kind == BOOLEAN) {
+            return number != 0 ? TRUE : FALSE;
+        } else if (kind == LONG) {
+            return number;
+        }
+        f.num = number;
+        return kind == INT ? INTEGER : NUMBER;
+    }
+
+    private Object createFromRegisters(TreeFrame f, int start) {
+        Object[] objects = f.registerValues;
+        Object result;
+        try {
+            result =
+                    caller.construct(
+                            handle,
+                            REGISTERS[start],
+                            f.registerLongs,
+                            f.registerNums,
+                            objects);
+        } catch (ContinuationPending e) {
+            throw e;
+        } catch (Throwable e) {
+            throw Context.throwAsScriptRuntimeEx(e);
+        }
+        Arrays.fill(objects, start, start + types.length, null);
+        return result;
     }
 
     private Object call(
@@ -439,20 +694,20 @@ final class JavaMethod extends JavaMember {
         }
         switch (returnKind) {
             case VOID:
-                return TreeNode.UNDEFINED;
+                return UNDEFINED;
             case BOOLEAN:
-                return (Boolean) result ? TreeNode.TRUE : TreeNode.FALSE;
+                return (Boolean) result ? TRUE : FALSE;
             case INT:
                 f.num = (Integer) result;
-                return TreeNode.INTEGER;
+                return INTEGER;
             case FLOAT:
             case DOUBLE:
             case SMALL_INT:
                 f.num = ((Number) result).doubleValue();
-                return TreeNode.NUMBER;
+                return NUMBER;
             case CHAR:
                 f.num = (Character) result;
-                return TreeNode.NUMBER;
+                return NUMBER;
             case LONG:
                 return result;
             default:

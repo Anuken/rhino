@@ -57,6 +57,10 @@ public class CodeGenUtils {
     private static void fillInForFunction(JSDescriptor.Builder builder, FunctionNode fn) {
         builder.functionType = fn.getFunctionType();
         builder.requiresActivationFrame = fn.requiresActivation();
+        builder.isFrameVar = new boolean[fn.getParamAndVarCount()];
+        for (int i = 0; i < builder.isFrameVar.length; i++) {
+            builder.isFrameVar[i] = fn.isFrameVariable(fn.getParamOrVarName(i));
+        }
         builder.requiresArgumentObject = fn.requiresArgumentObject();
         if (fn.getFunctionName() != null) {
             builder.name = fn.getName();

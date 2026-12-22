@@ -6076,7 +6076,12 @@ public class ScriptRuntime {
 
     public static RuntimeException notFunctionError(Object value, Object messageHelper) {
         // Use value for better error reporting
-        String msg = (messageHelper == null) ? "null" : messageHelper.toString();
+        String msg =
+                messageHelper == null
+                        ? "null"
+                        : Undefined.isUndefined(messageHelper)
+                                ? "undefined"
+                                : messageHelper.toString();
         if (value == Scriptable.NOT_FOUND) {
             return typeErrorById("msg.function.not.found", msg);
         }

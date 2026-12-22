@@ -3680,12 +3680,6 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
     private static class DoSuper extends InstructionClass {
         @Override
         NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
-            // If we are referring to "super", then we always have an
-            // activation
-            // (this is done in IrFactory). The home object is stored as
-            // part of the
-            // activation frame to propagate it correctly for nested
-            // functions.
             Scriptable homeObject = frame.fnOrScript.getHomeObject();
             if (homeObject == null) {
                 // This if is specified in the spec, but I cannot imagine

@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 package rhino;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 /**
@@ -21,6 +22,17 @@ public abstract class MethodCaller {
 
     /** Returns what the other methods need to call a method, or 0 if reflection has to do it. */
     public abstract long prepare(Method method);
+
+    /** Like {@link #prepare}, for {@link #construct}. */
+    public long prepareConstructor(Constructor<?> constructor) {
+        return 0;
+    }
+
+    /** Creates an object. The first element of args is for the first argument. */
+    public Object construct(
+            long constructor, int[] args, long[] longs, double[] doubles, Object[] objects) {
+        throw new UnsupportedOperationException();
+    }
 
     /** Calls a method that returns an integer, a char, a boolean or nothing. */
     public abstract long callLong(

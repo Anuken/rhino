@@ -54,6 +54,16 @@ final class TreeExpressions {
             }
             return value;
         }
+
+        // the same, to save a call
+        @Override
+        Object evalJava(TreeFrame f) {
+            Object value = f.vars[var];
+            if (value == NUMBER) {
+                f.num = f.nums[var];
+            }
+            return value;
+        }
     }
 
     static final class SetVar extends TreeNode {
@@ -104,7 +114,7 @@ final class TreeExpressions {
         private final String name;
         private final boolean strict;
 
-        /** The variable that is undefined until the constant is initialized. */
+        /** The variable that is undefined until the constant is initialized, or -1. */
         int initializedVar;
 
         SetConstVar(int var, TreeNode value, String name, boolean strict) {
@@ -117,7 +127,12 @@ final class TreeExpressions {
         @Override
         Object eval(TreeFrame f) {
             Object v = value.eval(f);
-            if (f.vars[initializedVar] == UNDEFINED) {
+            if (initializedVar < 0) {
+                if (v == NUMBER) {
+                    f.nums[var] = f.num;
+                }
+                f.vars[var] = v;
+            } else if (f.vars[initializedVar] == UNDEFINED) {
                 f.setVar(var, v);
                 f.vars[initializedVar] = TRUE;
             } else if (strict) {
@@ -254,6 +269,9 @@ final class TreeExpressions {
         /** The variable that holds the object literal a method is defined in, or -1. */
         private final int homeVar;
 
+        // the same for every call, as each function has its own tree
+        private JSDescriptor<JSFunction> descriptor;
+
         Closure(int index, int homeVar) {
             this.index = index;
             this.homeVar = homeVar;
@@ -261,7 +279,10 @@ final class TreeExpressions {
 
         @Override
         Object eval(TreeFrame f) {
-            JSDescriptor<JSFunction> descriptor = f.frameDescriptor().getFunction(index);
+            JSDescriptor<JSFunction> descriptor = this.descriptor;
+            if (descriptor == null) {
+                descriptor = this.descriptor = f.frameDescriptor().getFunction(index);
+            }
             boolean isArrow = descriptor.getFunctionType() == FunctionNode.ARROW_FUNCTION;
             Scriptable home = null;
             if (homeVar >= 0) {
@@ -315,12 +336,16 @@ final class TreeExpressions {
             NameLookup lookup = this.lookup;
             if (lookup != null) {
                 Object value = lookup.read(f);
-                if (value != Scriptable.NOT_FOUND) {
+                if (value != NOT_FOUND) {
                     return value;
                 }
             }
+            return find(f);
+        }
+
+        private Object find(TreeFrame f) {
             Object value = ScriptRuntime.name(f.cx, f.scope, name);
-            this.lookup = NameLookup.find(f.cx, f.scope, name, lookup);
+            lookup = NameLookup.find(f.cx, f.scope, name, lookup);
             return value;
         }
     }
@@ -510,16 +535,21 @@ final class TreeExpressions {
             }
             if (o instanceof ScriptableObject) {
                 Object value = property.get(f, (ScriptableObject) o);
-                if (value != Scriptable.NOT_FOUND) {
+                if (value != NOT_FOUND) {
                     return value;
                 }
                 if (isLength && o.getClass() == NativeArray.class) {
                     f.num = ((NativeArray) o).getLength();
                     return NUMBER;
                 }
-            } else if (isLength && o != null && o.getClass() == NativeJavaArray.class) {
-                f.num = ((NativeJavaArray) o).length;
-                return INTEGER;
+            } else if (isLength && o != null) {
+                if (o == JAVA && f.javaClass.componentType != null) {
+                    f.num = JavaElements.length(f.java);
+                    return INTEGER;
+                } else if (o.getClass() == NativeJavaArray.class) {
+                    f.num = ((NativeJavaArray) o).length;
+                    return INTEGER;
+                }
             }
             o = toValue(f, o);
             return warn
@@ -638,7 +668,8 @@ final class TreeExpressions {
                 Object v,
                 double num) {
             if (o instanceof ScriptableObject
-                    && property.set((ScriptableObject) o, v, num)) {
+                    && (property.set((ScriptableObject) o, v, num)
+                            || property.callSetter(f, (ScriptableObject) o, v, num))) {
                 f.num = num;
                 return v;
             }
@@ -694,11 +725,11 @@ final class TreeExpressions {
             } else if (o == NUMBER) {
                 o = ScriptRuntime.wrapNumber(f.num);
             }
-            Object old = Scriptable.NOT_FOUND;
+            Object old = NOT_FOUND;
             if (o instanceof ScriptableObject) {
                 old = property.get(f, (ScriptableObject) o);
             }
-            if (old == Scriptable.NOT_FOUND) {
+            if (old == NOT_FOUND) {
                 old = ScriptRuntime.getObjectProp(o, name, f.cx, f.scope);
             }
             f.setVar(var, old);
@@ -744,7 +775,7 @@ final class TreeExpressions {
             this.name = name;
             this.mask = mask;
             site = new JavaSite(name, false);
-            property = new PropertySite(name);
+            property = new PropertySite(name, false);
         }
 
         @Override
@@ -794,8 +825,32 @@ final class TreeExpressions {
 
         @Override
         Object evalJava(TreeFrame f) {
-            Object o = object.value(f);
+            Object o = object.evalJava(f);
+            if (o == JAVA && f.javaClass.componentType != null) {
+                Object array = f.java;
+                PlainClass type = f.javaClass;
+                return getJava(f, elements, array, type, index.eval(f), f.num);
+            }
+            o = toValue(f, o);
             return get(f, elements, o, index.eval(f), f.num);
+        }
+
+        /** Returns an element of an array that isn't wrapped. */
+        static Object getJava(
+                TreeFrame f,
+                JavaElements elements,
+                Object array,
+                PlainClass type,
+                Object i,
+                double iNum) {
+            int index = (int) iNum;
+            if (i == NUMBER && index == iNum) {
+                Object value = elements.get(f, array, type.componentType, index);
+                if (value != JavaMember.UNKNOWN) {
+                    return value;
+                }
+            }
+            return get(f, elements, type.wrap(f.topLevel(), array), i, iNum);
         }
 
         static Object get(TreeFrame f, JavaElements elements, Object o, Object i, double iNum) {
@@ -804,13 +859,14 @@ final class TreeExpressions {
             }
             int index = (int) iNum;
             if (index == iNum && o != null) {
-                Object value = Scriptable.NOT_FOUND;
+                Object value = NOT_FOUND;
                 if (o.getClass() == NativeArray.class) {
                     value = ((NativeArray) o).getPlainElement(index);
                 } else if (o.getClass() == NativeJavaArray.class) {
-                    value = elements.get(f, (NativeJavaArray) o, index);
+                    NativeJavaArray java = (NativeJavaArray) o;
+                    value = elements.get(f, java.array, java.componentType, index);
                 }
-                if (value != Scriptable.NOT_FOUND) {
+                if (value != NOT_FOUND) {
                     return value;
                 }
             }
@@ -829,7 +885,8 @@ final class TreeExpressions {
                     value = box(value, num);
                     set = ((NativeArray) o).setPlainElement(index, value);
                 } else if (o.getClass() == NativeJavaArray.class) {
-                    set = JavaElements.set(f, (NativeJavaArray) o, index, value, num);
+                    NativeJavaArray java = (NativeJavaArray) o;
+                    set = JavaElements.set(f, java.array, java.componentType, index, value, num);
                 }
             }
             if (!set) {
@@ -877,7 +934,11 @@ final class TreeExpressions {
 
         @Override
         Object eval(TreeFrame f) {
-            Object o = object.value(f);
+            Object o = object.evalJava(f);
+            if (o == JAVA && f.javaClass.componentType != null) {
+                return setJava(f, f.java, f.javaClass);
+            }
+            o = toValue(f, o);
             Object i = index.eval(f);
             double iNum = f.num;
             if (var >= 0) {
@@ -886,6 +947,25 @@ final class TreeExpressions {
             }
             Object v = value.eval(f);
             return GetElement.set(f, o, i, iNum, v, f.num);
+        }
+
+        private Object setJava(TreeFrame f, Object array, PlainClass type) {
+            Object i = index.eval(f);
+            double iNum = f.num;
+            if (var >= 0) {
+                Object old = GetElement.getJava(f, elements, array, type, i, iNum);
+                f.setVar(var, toEval(f, old));
+            }
+            Object v = value.eval(f);
+            double num = f.num;
+            int index = (int) iNum;
+            if (i == NUMBER
+                    && index == iNum
+                    && JavaElements.set(f, array, type.componentType, index, v, num)) {
+                f.num = num;
+                return v;
+            }
+            return GetElement.set(f, type.wrap(f.topLevel(), array), i, iNum, v, num);
         }
     }
 

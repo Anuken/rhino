@@ -49,6 +49,14 @@ public class NativeJavaArray extends NativeJavaObject implements SymbolScriptabl
         this.componentType = staticType.getComponentType();
     }
 
+    /** Creates a wrapper for an array whose members are known. */
+    NativeJavaArray(VarScope scope, Object array, TypeInfo type, JavaMembers members) {
+        super(scope, null, type, members);
+        this.array = array;
+        this.length = JavaElements.length(array);
+        this.componentType = type.getComponentType();
+    }
+
     @Override
     public boolean has(String id, Scriptable start) {
         return "length".equals(id) || super.has(id, start);

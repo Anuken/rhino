@@ -4,6 +4,8 @@
 
 package rhino;
 
+import java.util.Arrays;
+
 /** Nodes of function calls and object creation. */
 final class TreeCalls {
     private TreeCalls() {}
@@ -52,6 +54,30 @@ final class TreeCalls {
         return result;
     }
 
+    /** Runs a function with an array of arguments. */
+    static Object invoke(TreeFrame f, JSFunction function, Object thisObj, Object[] args) {
+        TreeFunction code = function.getDescriptor().getTree();
+        VarScope scope = function.getDeclarationScope();
+        if (code == null || f.depth >= f.cx.treeDepthLimit) {
+            return function.call(f.cx, scope, thisObj, args);
+        }
+        TreeFrame callee = f.takeCallee(code.frameSize);
+        if (!code.collectsArguments) {
+            System.arraycopy(args, 0, callee.vars, 0, Math.min(args.length, code.paramCount));
+        }
+        f.putCallee(callee);
+        Object result =
+                code.invoke(
+                        callee,
+                        function,
+                        scope,
+                        function.getThisObj(thisObj),
+                        args,
+                        function.getLexicalNewTarget());
+        f.num = callee.num;
+        return result;
+    }
+
     abstract static class Call extends TreeNode {
         final TreeNode[] args;
 
@@ -60,6 +86,10 @@ final class TreeCalls {
         }
 
         final Object call(TreeFrame f, Object target, Object thisObj) {
+            return call(f, target, thisObj, args);
+        }
+
+        static Object call(TreeFrame f, Object target, Object thisObj, TreeNode[] args) {
             if (target instanceof JSFunction) {
                 JSFunction function = (JSFunction) target;
                 TreeFunction code = function.getDescriptor().getTree();
@@ -117,13 +147,28 @@ final class TreeCalls {
         private final PropertySite property;
         private final JavaMethod.Site javaCall = new JavaMethod.Site();
 
+        /** Function.prototype.call or apply if this may call one of them, or null. */
+        private final JSDescriptor<JSFunction> builtin;
+
+        /** What Function.prototype.call passes on, or null if this can't be a call to it. */
+        private final TreeNode[] functionArgs;
+
         CallProperty(TreeNode object, String name, TreeNode[] args, boolean optional) {
             super(args);
             this.object = object;
             this.name = name;
             this.optional = optional;
             site = new JavaSite(name, true);
-            property = new PropertySite(name);
+            property = new PropertySite(name, false);
+            boolean isCall = name.equals("call");
+            builtin =
+                    isCall
+                            ? BaseFunction.CALL_DESCRIPTOR
+                            : name.equals("apply") && args.length <= 2
+                                    ? BaseFunction.APPLY_DESCRIPTOR
+                                    : null;
+            functionArgs =
+                    isCall ? Arrays.copyOfRange(args, Math.min(1, args.length), args.length) : null;
         }
 
         @Override
@@ -149,7 +194,11 @@ final class TreeCalls {
             if (o instanceof ScriptableObject) {
                 Object target = property.get(f, (ScriptableObject) o);
                 if (target instanceof JSFunction) {
-                    int operation = ((JSFunction) target).getDescriptor().mathOperation;
+                    JSDescriptor<?> descriptor = ((JSFunction) target).getDescriptor();
+                    if (builtin != null && builtin == descriptor && o instanceof JSFunction) {
+                        return callFunction(f, (JSFunction) o, (JSFunction) target);
+                    }
+                    int operation = descriptor.mathOperation;
                     return operation != 0 && NativeMath.argumentCount(operation) == args.length
                             ? callMath(f, operation)
                             : call(f, target, o);
@@ -168,6 +217,22 @@ final class TreeCalls {
                 return UNDEFINED;
             }
             return call(f, target, thisObj);
+        }
+
+        /** Runs Function.prototype.call or apply without calling it. */
+        private Object callFunction(TreeFrame f, JSFunction function, JSFunction caller) {
+            Object thisObj =
+                    ScriptRuntime.getApplyOrCallThis(
+                            f.cx,
+                            caller.getDeclarationScope(),
+                            args.length == 0 ? null : args[0].value(f),
+                            args.length,
+                            function);
+            if (functionArgs != null) {
+                return call(f, function, thisObj, functionArgs);
+            }
+            Object values = args.length < 2 ? null : args[1].value(f);
+            return invoke(f, function, thisObj, ScriptRuntime.getApplyArguments(f.cx, values));
         }
 
         private Object callMath(TreeFrame f, int operation) {
@@ -224,8 +289,19 @@ final class TreeCalls {
 
         @Override
         Object eval(TreeFrame f) {
-            Object target =
-                    ScriptRuntime.getValueCallTarget(function.value(f), f.cx, optional);
+            Object target = function.value(f);
+            if (target instanceof Callable) {
+                return call(f, target, Undefined.SCRIPTABLE_UNDEFINED);
+            }
+            if (!optional && function instanceof TreeExpressions.GetVar) {
+                int var = ((TreeExpressions.GetVar) function).var;
+                JSDescriptor<?> descriptor = f.frameDescriptor();
+                if (var < descriptor.getParamAndVarCount()) {
+                    throw ScriptRuntime.notFunctionError(
+                            target, descriptor.getParamOrVarName(var));
+                }
+            }
+            target = ScriptRuntime.getValueCallTarget(target, f.cx, optional);
             Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
             if (optional && isNullish(target)) {
                 return UNDEFINED;
@@ -322,6 +398,7 @@ final class TreeCalls {
         private final TreeNode constructor;
         private final TreeNode[] args;
         private final int callType;
+        private final JavaMethod.Site javaCall = new JavaMethod.Site();
 
         New(TreeNode constructor, TreeNode[] args, int callType) {
             this.constructor = constructor;
@@ -331,6 +408,11 @@ final class TreeCalls {
 
         @Override
         Object eval(TreeFrame f) {
+            return toEval(f, evalJava(f));
+        }
+
+        @Override
+        Object evalJava(TreeFrame f) {
             Object target = constructor.value(f);
             Context cx = f.cx;
             if (callType != Node.NON_SPECIALCALL) {
@@ -338,14 +420,19 @@ final class TreeCalls {
             }
             if (target instanceof JSFunction) {
                 JSFunction function = (JSFunction) target;
-                TreeFunction code = function.getDescriptor().getTree();
+                JSDescriptor<?> descriptor = function.getDescriptor();
+                TreeFunction code = descriptor.getConstructorTree();
                 if (code != null
-                        && function.getConstructor() == function.getCode()
                         && f.depth < cx.treeDepthLimit
-                        && function.getHomeObject() == null) {
+                        && (descriptor.isClassConstructor()
+                                ? !descriptor.isDerivedConstructor()
+                                : function.getHomeObject() == null)) {
                     // arguments come first, as they can replace the prototype
                     return construct(f, code, function);
                 }
+            }
+            if (target != null && target.getClass() == NativeJavaClass.class) {
+                return JavaMethod.construct(f, (NativeJavaClass) target, args, javaCall);
             }
             Object[] values = arguments(f, args);
             if (!(target instanceof Constructable)) {
@@ -374,6 +461,9 @@ final class TreeCalls {
             }
             Scriptable object = function.createObject(f.cx, f.scope);
             ObjectSlotMap map = code.prepareInstance(object);
+            if (function.getDescriptor().isClassConstructor()) {
+                ClassRuntime.initializeInstance(f.cx, f.scope, object, function);
+            }
             f.putCallee(callee);
             Object result =
                     code.invoke(
@@ -384,7 +474,7 @@ final class TreeCalls {
                             array,
                             function);
             code.finishInstance(map);
-            return result instanceof Scriptable ? result : object;
+            return result instanceof Scriptable && !Undefined.isUndefined(result) ? result : object;
         }
     }
 }

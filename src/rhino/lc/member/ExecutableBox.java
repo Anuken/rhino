@@ -38,7 +38,8 @@ public final class ExecutableBox {
     private final boolean isStatic;
 
     /** What interpreted code uses to call this method, created on first use. */
-    public volatile Object invoker;
+    // not volatile, which would make every call wait for a memory fence on iOS
+    public Object invoker;
 
     private static boolean loggedGenericFailure;
 

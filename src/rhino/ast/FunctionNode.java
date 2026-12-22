@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import rhino.Node;
 import rhino.Token;
 
@@ -119,6 +120,9 @@ public class FunctionNode extends ScriptNode {
     // codegen variables
     private int functionType;
     private boolean needsActivation;
+    // whether code can use any variable by name, not only functions and catch blocks within this
+    private boolean needsAllVariables;
+    private Set<String> scopeVariables;
     private boolean requiresArgumentObject;
     private boolean isGenerator;
     private boolean isES6Generator;
@@ -302,6 +306,35 @@ public class FunctionNode extends ScriptNode {
 
     public void setRequiresActivation() {
         needsActivation = true;
+        needsAllVariables = true;
+    }
+
+    /**
+     * Makes this require an activation because it contains functions or catch blocks, unless they
+     * turn out to need none of its variables, see {@link #setScopeVariables}.
+     */
+    public void setContainsScopes() {
+        needsActivation = true;
+    }
+
+    /** Returns whether some variables may not have to be in scope objects. */
+    public boolean canUseFrameVariables() {
+        return needsActivation && !needsAllVariables;
+    }
+
+    /**
+     * Sets the names of the only variables that have to be in scope objects.
+     *
+     * @param activation whether this still needs an activation
+     */
+    public void setScopeVariables(Set<String> names, boolean activation) {
+        scopeVariables = names;
+        needsActivation = activation;
+    }
+
+    @Override
+    public boolean isFrameVariable(String name) {
+        return scopeVariables == null ? !needsActivation : !scopeVariables.contains(name);
     }
 
     public boolean isAnnexBHoisted() {
@@ -338,7 +371,7 @@ public class FunctionNode extends ScriptNode {
         // Generators always need activation, because their calling convention is always
         // different. Make sure that this is set now, even if the generator does not
         // have any "yield" statements.
-        needsActivation = true;
+        setRequiresActivation();
     }
 
     @Override

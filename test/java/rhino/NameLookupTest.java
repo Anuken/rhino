@@ -172,4 +172,37 @@ public class NameLookupTest {
                         + "}"
                         + "proto.next = next; for (var x of [1, 2, 3]) out.push(x); out.join()");
     }
+
+    /** Only the variables that closures use are in scope objects. */
+    @Test
+    public void capturedVariables() {
+        String each = "function each(n, f) { for (let i = 0; i < n; i++) f(i) }";
+        check(
+                "2,5,8,1,1",
+                "function f() { var out = []; for (let i = 0; i < 3; i++) {"
+                        + "let k = i * 2, m = 2; out.push(() => i + k); k += m }"
+                        + "for (let i = 0; i < 2; i++) out.push(() => 1);"
+                        + "return out.map(f => f()).join() } f()");
+        check(
+                "2,number,undefined,12",
+                each
+                        + "function f(a, ...r) { let [p, q] = r, {length} = r;"
+                        + "each(1, a => { q += r.length }); let n = 0;"
+                        + "for (const v of r) n += v; for (const v of r) each(1, () => { n += v });"
+                        + "return [length, typeof p, typeof missing, q + n - 3] }"
+                        + "f(1, 2, 3).join()");
+        // calls that are too deep for trees run bytecode
+        check(
+                "41,1625406",
+                each
+                        + "function deep(n, sum) { let a = n * 2; const c = n + 1;"
+                        + "for (let i = 0; i < 2; i++) each(1, x => { sum += c + i + x });"
+                        + "try { if (n == 0) throw 'e' } catch (e) { sum += e.length }"
+                        + "if (n > 0) sum += deep(n - 1, 1) + a; return sum }"
+                        + "[deep(3, 1), deep(900, 2)].join()");
+        check(
+                "2,4,2,4",
+                "function f() { var out = []; for (var i = 0; i < 2; i++) {"
+                        + "out.push([x * 2 for (x of [1, 2])]) } return out.join() } f()");
+    }
 }

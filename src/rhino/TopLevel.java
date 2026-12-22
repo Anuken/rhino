@@ -119,7 +119,11 @@ public class TopLevel extends ScopeObject {
         }
     }
 
+    private static final int BUILTINS = Builtins.values().length;
+
     private EnumMap<Builtins, BaseFunction> ctors;
+    // the prototypes of the constructors by ordinal, or null if they weren't needed yet
+    private Scriptable[] prototypes = new Scriptable[BUILTINS];
     private EnumMap<NativeErrors, BaseFunction> errors;
     private ScriptableObject globalThis;
     // Symbol-keyed entries (internal prototypes like %TypedArray%) are kept apart, so the own map
@@ -216,6 +220,7 @@ public class TopLevel extends ScopeObject {
     }
 
     public void cacheBuiltins(boolean sealed) {
+        prototypes = new Scriptable[BUILTINS];
         ctors = new EnumMap<>(Builtins.class);
         for (Builtins builtin : Builtins.values()) {
             Object value = ScriptableObject.getProperty(this, builtin.name());
@@ -254,12 +259,14 @@ public class TopLevel extends ScopeObject {
     }
 
     public void copyBuiltins(TopLevel other, boolean sealed) {
+        prototypes = new Scriptable[BUILTINS];
         ctors = other.ctors;
         errors = other.errors;
     }
 
     /** Clears the cache; this is necessary, when standard objects are reinitialized. */
     void clearCache() {
+        prototypes = new Scriptable[BUILTINS];
         ctors = null;
         errors = null;
     }
@@ -339,7 +346,11 @@ public class TopLevel extends ScopeObject {
     @SuppressWarnings("AmbiguousMethodReference")
     public static Scriptable getBuiltinPrototype(TopLevel scope, Builtins type) {
         // must be called with top level scope
-        Scriptable result = ((TopLevel) scope).getBuiltinPrototype(type);
+        Scriptable result = scope.prototypes[type.ordinal()];
+        if (result == null) {
+            result = scope.getBuiltinPrototype(type);
+            scope.prototypes[type.ordinal()] = result;
+        }
         if (result != null) {
             return result;
         }

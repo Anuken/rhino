@@ -5302,6 +5302,12 @@ public class Parser {
         }
     }
 
+    void setContainsScopes() {
+        if (insideFunctionBody()) {
+            ((FunctionNode) currentScriptOrFn).setContainsScopes();
+        }
+    }
+
     private void checkCallRequiresActivation(AstNode pn) {
         if ((pn.getType() == Token.NAME && "eval".equals(((Name) pn).getIdentifier()))
                 || (pn.getType() == Token.GETPROP

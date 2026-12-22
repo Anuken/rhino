@@ -156,6 +156,7 @@ public final class IRFactory {
         try {
             ScriptNode result = (ScriptNode) transform(root);
             if (tdz != null) {
+                new ScopeAnalysis(parser.compilerEnv).analyze(result);
                 tdz.finish();
             }
             return result;
@@ -231,7 +232,10 @@ public final class IRFactory {
             case Token.NEW_TARGET:
                 return transformLiteral(node);
             case Token.SUPER:
-                parser.setRequiresActivation();
+                if (!parser.compilerEnv.isFrameVariablesUsed()) {
+                    // bytecode reads the home object from the activation
+                    parser.setRequiresActivation();
+                }
                 return transformLiteral(node);
             case Token.NAME:
                 return transformName((Name) node);
@@ -2152,8 +2156,9 @@ public final class IRFactory {
 
         int functionCount = fnNode.getFunctionCount();
         if (functionCount != 0) {
-            // Functions containing other functions require activation objects
-            fnNode.setRequiresActivation();
+            // Functions containing other functions require activation objects if those use its
+            // variables
+            fnNode.setContainsScopes();
             propagateRequiresArgumentObjectFromNestedArrowFunctions(fnNode);
         }
 
@@ -2642,7 +2647,7 @@ public final class IRFactory {
                 catchScope.putIntProp(Node.CATCH_SCOPE_PROP, scopeIndex);
                 catchScopeBlock.addChildToBack(catchScope);
 
-                parser.setRequiresActivation();
+                parser.setContainsScopes();
                 catchScopeBlock.addChildToBack(condStmt);
                 // An unconditional catch leaves its scope only here, after its body: a second,
                 // unreachable LEAVE_SCOPE would unbalance the scope the compiler tracks, and a

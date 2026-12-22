@@ -32,6 +32,7 @@ final class FactoryAdapter {
     final Class<?> type;
     final Method[] overrides;
     final Class<?>[][] parameterTypes;
+    private final Class<?>[] returnTypes;
 
     /** Bits of the arguments of each override that are wrapped, as JavaAdapter.callMethod takes. */
     final long[] wrappedArgs;
@@ -40,6 +41,7 @@ final class FactoryAdapter {
     private final PlainClass[][] plainArgs;
 
     private final String[] names;
+    private final PropertySite[] functions;
 
     final ExecutableBox[] constructors;
 
@@ -54,16 +56,20 @@ final class FactoryAdapter {
                 JavaAdapter.getOverrides(sig.names, sig.superClass, sig.interfaces);
         overrides = new Method[methods.size()];
         parameterTypes = new Class<?>[methods.size()][];
+        returnTypes = new Class<?>[methods.size()];
         wrappedArgs = new long[methods.size()];
         plainArgs = new PlainClass[methods.size()][];
         names = new String[methods.size()];
+        functions = new PropertySite[methods.size()];
         Map<String, List<ExecutableBox>> superMethods = new HashMap<>();
 
         for (int i = 0; i < overrides.length; i++) {
             Method method = methods.get(i).method;
             overrides[i] = method;
-            names[i] = method.getName();
+            names[i] = method.getName().intern();
+            functions[i] = new PropertySite(names[i], false);
             parameterTypes[i] = method.getParameterTypes();
+            returnTypes[i] = method.getReturnType();
             plainArgs[i] = new PlainClass[parameterTypes[i].length];
             if (parameterTypes[i].length > 64) {
                 throw Context.reportRuntimeError(
@@ -193,9 +199,11 @@ final class FactoryAdapter {
             return self;
         }
 
-        private Function function(String name) {
-            if (delegee instanceof ScriptableObject) {
-                Object value = ((ScriptableObject) delegee).getPlainProperty(null, name);
+        private Function function(Context cx, int index) {
+            String name = names[index];
+            if (cx != null && delegee instanceof ScriptableObject) {
+                TreeFrame frame = TreeFrame.current(cx);
+                Object value = functions[index].get(frame, (ScriptableObject) delegee);
                 if (value instanceof JSFunction) {
                     return (JSFunction) value;
                 }
@@ -205,13 +213,11 @@ final class FactoryAdapter {
 
         @Override
         public Object invoke(Object adapter, int index, Object[] args) {
-            Method method = overrides[index];
             Class<?>[] types = parameterTypes[index];
             Context cx = Context.getCurrentContext();
-            Function function = function(names[index]);
-            long wrapped = wrappedArgs[index];
+            Function function = function(cx, index);
+            Class<?> returnType = returnTypes[index];
             if (function != null && cx != null) {
-                wrapped = 0;
                 VarScope scope = function.getDeclarationScope();
                 for (int i = 0; i < args.length; i++) {
                     if (types[i].isPrimitive()) {
@@ -220,14 +226,16 @@ final class FactoryAdapter {
                         args[i] = wrapObject(cx, scope, args[i], plainArgs[index], i);
                     }
                 }
-            } else {
-                for (int i = 0; i < args.length; i++) {
-                    args[i] = wrapArg(args[i], types[i]);
-                }
+                Object result = function.call(cx, scope, self(adapter), args);
+                return returnType == Void.TYPE ? null : convertResult(result, returnType);
+            }
+            for (int i = 0; i < args.length; i++) {
+                args[i] = wrapArg(args[i], types[i]);
             }
             Object result =
-                    JavaAdapter.callMethod(contextFactory, self(adapter), function, args, wrapped);
-            return convertResult(result, method.getReturnType());
+                    JavaAdapter.callMethod(
+                            contextFactory, self(adapter), function, args, wrappedArgs[index]);
+            return convertResult(result, returnType);
         }
     }
 

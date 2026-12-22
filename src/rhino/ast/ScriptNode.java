@@ -348,21 +348,30 @@ public class ScriptNode extends Scope {
         return false;
     }
 
-    public void flattenSymbolTable(boolean flattenAllTables) {
-        if (!flattenAllTables) {
-            List<Symbol> newSymbols = new ArrayList<>();
-            if (this.symbolTable != null) {
-                // Just replace "symbols" with the symbols in this object's
-                // symbol table. Can't just work from symbolTable map since
-                // we need to retain duplicate parameters.
-                for (Symbol symbol : symbols) {
-                    if (symbol.getContainingTable() == this) {
-                        newSymbols.add(symbol);
-                    }
+    /**
+     * Returns whether the variables of nested scopes with a name are in the frame, not in scope
+     * objects.
+     */
+    public boolean isFrameVariable(String name) {
+        return false;
+    }
+
+    /** Assigns indices to the variables of this script or function that are in the frame. */
+    public void flattenSymbolTable() {
+        List<Symbol> newSymbols = new ArrayList<>();
+        int params = 0;
+        // Can't just work from symbolTable map since we need to retain duplicate parameters.
+        for (Symbol symbol : symbols) {
+            if (symbol.getContainingTable() == this || isFrameVariable(symbol.getName())) {
+                if (symbol.getDeclType() == Symbol.Type.LP) {
+                    // classes in default values can come before the next parameter
+                    newSymbols.add(params++, symbol);
+                } else {
+                    newSymbols.add(symbol);
                 }
             }
-            symbols = newSymbols;
         }
+        symbols = newSymbols;
         variableNames = new String[symbols.size()];
         isConsts = new boolean[symbols.size()];
         for (int i = 0; i < symbols.size(); i++) {

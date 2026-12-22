@@ -3,14 +3,25 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 package rhino;
 
+import java.lang.reflect.Array;
 import rhino.lc.type.TypeInfo;
 
 /** Accesses elements of Java arrays for one place in the source. */
 final class JavaElements extends JavaMember {
+    static int length(Object array) {
+        if (array instanceof Object[]) {
+            return ((Object[]) array).length;
+        } else if (array instanceof float[]) {
+            return ((float[]) array).length;
+        } else if (array instanceof int[]) {
+            return ((int[]) array).length;
+        }
+        return Array.getLength(array);
+    }
+
     /** Returns an element of an array like {@link TreeNode#evalJava}, or {@link #UNKNOWN}. */
-    Object get(TreeFrame f, NativeJavaArray wrapper, int index) {
-        Object array = wrapper.array;
-        if (index < 0 || index >= wrapper.length) {
+    Object get(TreeFrame f, Object array, TypeInfo type, int index) {
+        if (index < 0 || index >= length(array)) {
             return UNKNOWN;
         }
         if (array instanceof float[]) {
@@ -20,7 +31,7 @@ final class JavaElements extends JavaMember {
             return TreeNode.INTEGER;
         } else if (array instanceof Object[]) {
             Object value = ((Object[]) array)[index];
-            return value == null ? null : toScript(f, value, wrapper.componentType);
+            return value == null ? null : toScript(f, value, type);
         } else if (array instanceof byte[]) {
             f.num = ((byte[]) array)[index];
         } else if (array instanceof boolean[]) {
@@ -37,13 +48,11 @@ final class JavaElements extends JavaMember {
 
     /** Sets an element of an array, or returns false if only the general code can do that. */
     static boolean set(
-            TreeFrame f, NativeJavaArray wrapper, int index, Object value, double num) {
-        Object array = wrapper.array;
-        if (index < 0 || index >= wrapper.length) {
+            TreeFrame f, Object array, TypeInfo type, int index, Object value, double num) {
+        if (index < 0 || index >= length(array)) {
             return false;
         }
         if (array instanceof Object[]) {
-            TypeInfo type = wrapper.componentType;
             Object converted = null;
             if (value != null) {
                 converted = JavaField.convert(f, value, type.asClass());

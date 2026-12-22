@@ -42,9 +42,9 @@ public class BaseFunction extends ScriptableObject implements Function {
     private static final ClassDescriptor GENERATOR_DESCRIPTOR;
     private static final ClassDescriptor ASYNC_DESCRIPTOR;
     private static final ClassDescriptor ASYNC_GENERATOR_DESCRIPTOR;
-    private static final JSDescriptor<JSFunction> APPLY_DESCRIPTOR;
+    static final JSDescriptor<JSFunction> APPLY_DESCRIPTOR;
     private static final JSDescriptor<JSFunction> HAS_INSTANCE_DESCRIPTOR;
-    private static final JSDescriptor<JSFunction> CALL_DESCRIPTOR;
+    static final JSDescriptor<JSFunction> CALL_DESCRIPTOR;
 
     private static final BuiltInSlot.Descriptor<BaseFunction> NAME_DESCRIPTOR =
             new BuiltInSlot.Descriptor<>(
@@ -1034,7 +1034,7 @@ public class BaseFunction extends ScriptableObject implements Function {
     private final VarScope declarationScope;
     private Object prototypeProperty;
     // the first interface this function was converted to, see NativeJavaObject.coerceTypeImpl
-    volatile InterfaceProxy interfaceProxy;
+    InterfaceProxy interfaceProxy;
     // the default prototype is created when first read while prototypeProperty is null
     private boolean lazyPrototype;
     // what the map starts with if it doesn't exist yet

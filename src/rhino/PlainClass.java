@@ -10,6 +10,8 @@ import rhino.lc.type.TypeInfo;
  * so that scripts can use the objects without creating the wrappers.
  */
 final class PlainClass {
+    private static final int MAX_KNOWN = 8;
+
     final Class<?> cl;
     final WrapFactory factory;
     final JavaMembers members;
@@ -20,17 +22,46 @@ final class PlainClass {
     /** The type the factory got. */
     final TypeInfo declaredType;
 
+    /** The type of the elements if this is an array class, or null. */
+    final TypeInfo componentType;
+
+    /** Another class of objects that the same code used before, or null. */
+    final PlainClass next;
+
+    private final int known;
+
     PlainClass(WrapFactory factory, NativeJavaObject wrapper, TypeInfo declaredType) {
+        this(factory, wrapper, declaredType, null);
+    }
+
+    PlainClass(
+            WrapFactory factory,
+            NativeJavaObject wrapper,
+            TypeInfo declaredType,
+            PlainClass previous) {
+        next = previous == null || previous.known == MAX_KNOWN ? null : previous;
+        known = next == null ? 1 : next.known + 1;
         this.factory = factory;
         this.declaredType = declaredType;
-        cl = wrapper.javaObject.getClass();
+        cl = wrapper.unwrap().getClass();
         members = wrapper.members;
         type = wrapper.staticType;
+        componentType =
+                wrapper instanceof NativeJavaArray
+                        ? ((NativeJavaArray) wrapper).componentType
+                        : null;
     }
 
     /** Returns whether a class can be plain if the factory created this wrapper for an object. */
     static boolean isPlain(Object wrapper, Object value) {
-        if (wrapper == null || wrapper.getClass() != NativeJavaObject.class) {
+        if (wrapper == null) {
+            return false;
+        }
+        if (wrapper.getClass() == NativeJavaArray.class) {
+            NativeJavaArray array = (NativeJavaArray) wrapper;
+            return array.array == value && array.prototype == null;
+        }
+        if (wrapper.getClass() != NativeJavaObject.class) {
             return false;
         }
         NativeJavaObject object = (NativeJavaObject) wrapper;
@@ -45,6 +76,8 @@ final class PlainClass {
     }
 
     NativeJavaObject wrap(VarScope topLevel, Object value) {
-        return new NativeJavaObject(topLevel, value, type, members);
+        return componentType == null
+                ? new NativeJavaObject(topLevel, value, type, members)
+                : new NativeJavaArray(topLevel, value, type, members);
     }
 }

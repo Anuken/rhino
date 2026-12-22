@@ -24,7 +24,7 @@ abstract class TreeNode {
     static final Object JAVA = new Object();
 
     // copies, since reading another class's static fields has to check that it is initialized
-    static final Object UNDEFINED = Undefined.instance;
+    static final Object UNDEFINED = Undefined.instance, NOT_FOUND = Scriptable.NOT_FOUND;
     static final Boolean TRUE = Boolean.TRUE, FALSE = Boolean.FALSE;
 
     /** Evaluates this expression, returning {@link #NUMBER} for most numbers. */

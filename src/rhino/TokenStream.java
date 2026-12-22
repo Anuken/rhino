@@ -1468,15 +1468,12 @@ class TokenStream implements Parser.CurrentPositionReporter {
         return c;
     }
 
-    // Use a HashMap to ensure that we only have one copy -- the original one
-    // of any particular string. Yes, the "String.intern" function also does this,
-    // but this is how Rhino has worked for years and it's not clear that we
-    // want to make the JVM-wide intern pool as big as it might happen if we
-    // used that.
+    // Comparing interned names with those of Java members and built-in objects is faster. The map
+    // avoids most calls to String.intern.
     private String internString(String s) {
         String existing = allStrings.get(s);
         if (existing == null) {
-            // First time we saw it
+            s = s.intern();
             allStrings.put(s, s);
             return s;
         }

@@ -149,8 +149,7 @@ public class NativeJavaClass extends NativeJavaObject implements Function {
     @Override
     public Scriptable construct(Context cx, Object nt, VarScope scope, Object[] args) {
         Class<?> classObject = getClassObject();
-        int modifiers = classObject.getModifiers();
-        if (!(Modifier.isInterface(modifiers) || Modifier.isAbstract(modifiers))) {
+        if (isConstructable()) {
             NativeJavaMethod ctors = members.ctors;
             int index = ctors.findCachedFunction(cx, args);
             if (index < 0) {
@@ -190,6 +189,12 @@ public class NativeJavaClass extends NativeJavaObject implements Function {
             if (m != null) msg = m;
         }
         throw Context.reportRuntimeErrorById("msg.cant.instantiate", msg, classObject.getName());
+    }
+
+    /** Returns whether new calls a constructor of the class instead of implementing it. */
+    boolean isConstructable() {
+        int modifiers = getClassObject().getModifiers();
+        return !Modifier.isInterface(modifiers) && !Modifier.isAbstract(modifiers);
     }
 
     static Scriptable constructSpecific(

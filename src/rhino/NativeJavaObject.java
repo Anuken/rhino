@@ -60,7 +60,6 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
         this.javaObject = javaObject;
         this.staticType = type;
         this.members = members;
-        fieldAndMethods = members.getFieldAndMethodsObjects(scope, javaObject, false);
     }
 
     protected void initMembers() {
@@ -71,7 +70,6 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
             dynamicType = staticType.asClass();
         }
         members = JavaMembers.lookupClass(parent, dynamicType, staticType.asClass(), isAdapter);
-        fieldAndMethods = members.getFieldAndMethodsObjects(parent, javaObject, false);
     }
 
     @Override
@@ -94,6 +92,9 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
 
     @Override
     public Object get(String name, Scriptable start) {
+        if (fieldAndMethods == null) {
+            fieldAndMethods = members.getFieldAndMethodsObjects(parent, javaObject, false);
+        }
         var fieldAndMethod = fieldAndMethods.get(name);
         if (fieldAndMethod != null) {
             return fieldAndMethod;
@@ -1047,6 +1048,7 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
 
     protected TypeInfo staticType;
     protected JavaMembers members;
+    // created on first use, as interpreted code rarely needs it
     private Map<String, FieldAndMethods> fieldAndMethods;
     private Map<VariableTypeInfo, TypeInfo> consolidationMapping;
     protected boolean isAdapter;

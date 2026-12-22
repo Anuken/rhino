@@ -18,6 +18,10 @@ final class NameLookup {
     /** How many lookups use no cache after that many misses, until the next try. */
     private static final int MAX_SKIPS = 100;
 
+    // on iOS, reading fields of other classes checks if they're initialized
+    private static final Object NOT_FOUND = Scriptable.NOT_FOUND,
+            UNINITIALIZED = UniqueTag.UNINITIALIZED;
+
     // how many scopes out it is
     private final int hops;
     // for a variable of a call or block
@@ -25,6 +29,8 @@ final class NameLookup {
     private final int index;
     // for anything else, the innermost scope that has no layout
     private final VarScope outer;
+    // the same if there are no scopes with layouts in it, or null
+    private final VarScope direct;
     private final int version;
     // what has the slot, or null if the slot can't be used to set the variable
     private final SlotMapOwner<?> owner;
@@ -47,6 +53,7 @@ final class NameLookup {
         this.layout = layout;
         this.index = index;
         this.outer = outer;
+        direct = hops == 0 ? outer : null;
         this.owner = owner;
         this.slot = slot;
         this.constant = constant;
@@ -106,31 +113,40 @@ final class NameLookup {
 
     /** Returns the value of the name like {@link TreeNode#eval}, or NOT_FOUND if unknown. */
     Object read(TreeFrame f) {
+        if (f.scope == direct && version == SlotMapOwner.bindingsVersion) {
+            Slot<?> slot = this.slot;
+            Object value = slot != null ? slot.read(f) : constant;
+            return value == UNINITIALIZED ? NOT_FOUND : value;
+        }
+        return search(f);
+    }
+
+    private Object search(TreeFrame f) {
         VarScope scope = f.scope;
         for (int i = hops; i > 0; i--) {
             if (scope instanceof ScopeObject
                     && ((ScopeObject) scope).getMap() instanceof ScopeSlotMap) {
                 scope = scope.getParentScope();
             } else {
-                return Scriptable.NOT_FOUND;
+                return NOT_FOUND;
             }
         }
         Object value;
         if (layout != null) {
             if (!(scope instanceof ScopeObject)) {
-                return Scriptable.NOT_FOUND;
+                return NOT_FOUND;
             }
             SlotMap<VarScope> map = ((ScopeObject) scope).getMap();
             if (!(map instanceof ScopeSlotMap) || ((ScopeSlotMap) map).layout != layout) {
-                return Scriptable.NOT_FOUND;
+                return NOT_FOUND;
             }
             value = ((ScopeSlotMap) map).read(f, index);
         } else if (scope == outer && version == SlotMapOwner.bindingsVersion) {
             value = slot != null ? slot.read(f) : constant;
         } else {
-            return Scriptable.NOT_FOUND;
+            return NOT_FOUND;
         }
-        return value == UniqueTag.UNINITIALIZED ? Scriptable.NOT_FOUND : value;
+        return value == UNINITIALIZED ? NOT_FOUND : value;
     }
 
     /** Looks for a name to replace a lookup that failed, which is null for the first one. */
@@ -205,7 +221,7 @@ final class NameLookup {
                 Object imported =
                         ((ImporterTopLevel.ImporterGlobalThis) object)
                                 .getPackageProperty(name, top.getGlobalThis());
-                if (imported != Scriptable.NOT_FOUND) {
+                if (imported != NOT_FOUND) {
                     return new NameLookup(hops, null, 0, outer, null, null, imported, misses);
                 }
             }

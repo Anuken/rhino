@@ -127,7 +127,6 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
         // Ref: Ecma 2026, 10.2.11, FunctionDeclarationInstantiation
 
         if (desc.getFunctionCount() != 0 && !desc.isES6Generator()) {
-            if (desc.getFunctionType() != 0 && !desc.requiresActivationFrame()) Kit.codeBug();
             for (int i = 0; i < desc.getFunctionCount(); i++) {
                 JSDescriptor<?> fdesc = desc.getFunction(i);
                 if (fdesc.getFunctionType() == FunctionNode.FUNCTION_STATEMENT) {

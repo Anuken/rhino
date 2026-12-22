@@ -194,7 +194,9 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         Object get(TreeFrame f) {
-            return UNSAFE.getBoolean(base(f), offset) ? TreeNode.TRUE : TreeNode.FALSE;
+            // the compiler only replaces calls that read an aligned int or long
+            int bytes = UNSAFE.getIntVolatile(base(f), offset & ~3L);
+            return (byte) (bytes >> ((offset & 3) << 3)) != 0 ? TreeNode.TRUE : TreeNode.FALSE;
         }
 
         @Override

@@ -32,6 +32,8 @@ public class CompilerEnvirons {
     public void initFromContext(Context cx) {
         // trees read and write slots without locks
         treeInterpreted = TREES_ENABLED && !cx.useThreadSafeObjects();
+        // debuggers look for variables in scopes
+        frameVariablesUsed = treeInterpreted && cx.isInterpretedMode() && cx.debugger == null;
         setErrorReporter(cx.getErrorReporter());
         languageVersion = cx.getLanguageVersion();
         generateDebugInfo = (!cx.isGeneratingDebugChanged() || cx.isGeneratingDebug());
@@ -86,6 +88,11 @@ public class CompilerEnvirons {
     /** Returns whether interpreted functions run as trees where possible. */
     final boolean isTreeInterpreted() {
         return treeInterpreted;
+    }
+
+    /** Returns whether functions can have some variables in the frame and others in scopes. */
+    final boolean isFrameVariablesUsed() {
+        return frameVariablesUsed;
     }
 
     public final boolean isGenerateDebugInfo() {
@@ -309,6 +316,7 @@ public class CompilerEnvirons {
 
     private int languageVersion;
     private boolean treeInterpreted = TREES_ENABLED;
+    private boolean frameVariablesUsed;
     private boolean generateDebugInfo;
     private boolean reservedKeywordAsIdentifier;
     private boolean allowMemberExprAsFunctionName;

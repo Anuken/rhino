@@ -55,6 +55,26 @@ public class JavaSiteTest {
         public void run() {}
     }
 
+    public static class Arrays {
+        public float[] floats = {1, 2, 3};
+        public int[][] nested = {{1}, {7, 8}};
+        public Object any = new String[] {"any"};
+        public String[] strings;
+
+        public Arrays() {
+            this("s", "t");
+        }
+
+        public Arrays(String... strings) {
+            this.strings = strings;
+        }
+
+        public Arrays(float[] floats, String string) {
+            this.floats = floats;
+            strings = new String[] {string};
+        }
+    }
+
     public static class Other {
         public String f = "other";
         public int i = 40;
@@ -130,32 +150,42 @@ public class JavaSiteTest {
 
     /** Evaluates the body of a function of a, b and i for i = 0..3, and joins the results. */
     private static void check(String expected, String body) {
-        for (boolean interpreted : new boolean[] {true, false}) {
-            try (Context cx = Context.enter()) {
-                cx.setLanguageVersion(Context.VERSION_ES6);
-                cx.setInterpretedMode(interpreted);
-                cx.getWrapFactory().setJavaPrimitiveWrap(false);
-                Fields.count = 5;
-                var scope = new ImporterTopLevel(cx);
-                for (Class<?> cl :
-                        new Class<?>[] {
-                            Fields.class, Other.class, Overloads.class, Box.class, Boxes.class
-                        }) {
-                    scope.defineProperty(
-                            cl.getSimpleName(),
-                            cx.getWrapFactory().wrapJavaClass(cx, scope, cl),
-                            ScriptableObject.EMPTY);
-                }
-                String script =
-                        "var x = new Fields(), y = new Other(), o = new Overloads(), out = [];"
-                                + "x.next = new Fields(); function f(i) {"
-                                + body
-                                + "} for (var i = 0; i < 4; i++) {"
-                                + "try { out.push(f(i)) } catch (e) { out.push(e.name) } }"
-                                + "out.join('|')";
-                Object result = cx.evaluateString(scope, script, "test", 1);
-                assertEquals(expected, Context.toString(result), "interpreted: " + interpreted);
+        check(expected, body, false);
+        check(expected, body, true);
+        MethodCaller.instance = new ReflectiveCaller();
+        try {
+            check(expected, body, true);
+        } finally {
+            MethodCaller.instance = null;
+        }
+    }
+
+    private static void check(String expected, String body, boolean interpreted) {
+        try (Context cx = Context.enter()) {
+            cx.setLanguageVersion(Context.VERSION_ES6);
+            cx.setInterpretedMode(interpreted);
+            cx.getWrapFactory().setJavaPrimitiveWrap(false);
+            Fields.count = 5;
+            var scope = new ImporterTopLevel(cx);
+            for (Class<?> cl :
+                    new Class<?>[] {
+                        Fields.class, Other.class, Overloads.class, Box.class, Boxes.class,
+                        Arrays.class
+                    }) {
+                scope.defineProperty(
+                        cl.getSimpleName(),
+                        cx.getWrapFactory().wrapJavaClass(cx, scope, cl),
+                        ScriptableObject.EMPTY);
             }
+            String script =
+                    "var x = new Fields(), y = new Other(), o = new Overloads(), out = [];"
+                            + "x.next = new Fields(); function f(i) {"
+                            + body
+                            + "} for (var i = 0; i < 4; i++) {"
+                            + "try { out.push(f(i)) } catch (e) { out.push(e.name) } }"
+                            + "out.join('|')";
+            Object result = cx.evaluateString(scope, script, "test", 1);
+            assertEquals(expected, Context.toString(result), "interpreted: " + interpreted);
         }
     }
 
@@ -341,6 +371,36 @@ public class JavaSiteTest {
                 "var a = [1, , 3]; a[2] = 5; a[3] = 0; a[3] += 4; return a.concat(a[9]).join()"
                         + ".replace(/,$/, ',undefined')");
         check("3|4|5|6", "var a = [0, 1, 2]; a.length += i; return a.length");
+    }
+
+    @Test
+    public void javaArrays() {
+        check(
+                "2.5,any,8,2,3,true,all 2,ab|3.5,any,8,2,3,true,all 2,ab|"
+                        + "4.5,any,8,2,3,true,all 2,ab|5.5,any,8,2,3,true,all 2,ab",
+                "var a = f.a = f.a || new Arrays('a', 'b'); if (i == 0) a.floats[1] = 1.5;"
+                        + "a.floats[1] += 1; a.nested[0] = a.nested[1];"
+                        + "return [a.floats[1], a.any[0], a.nested[0][1], a.nested.length,"
+                        + "a.floats.length, a.floats === a.floats, o.all(a.strings),"
+                        + "a.strings[0] + a.strings[1]].join()");
+        check(
+                "1||InternalError|InternalError",
+                "var a = new Arrays(); return i < 2 ? a.floats[i * 9] : i == 2 ? a.floats[9] = 1"
+                        + ": a.floats.missing");
+    }
+
+    @Test
+    public void constructors() {
+        check(
+                "s,t,1|a,,1|4,,4|a,b,1",
+                "var a = i == 0 ? new Arrays() : i == 1 ? new Arrays('a') : i == 2 ?"
+                        + "new Arrays(new Arrays('4').floats, '4') : new Arrays('a', 'b');"
+                        + "return [a.strings[0], a.strings[1], i == 2 ? 4 : a.floats[0]].join()");
+        check(
+                repeat("0.1,true,false,true"),
+                "var a = new Fields(), b = new Fields(); a.next = b; return [a.d,"
+                        + "a.next === b, a == b, new Fields() instanceof Fields].join()");
+        check("InternalError|InternalError|InternalError|InternalError", "return new Fields(1)");
     }
 
     @Test

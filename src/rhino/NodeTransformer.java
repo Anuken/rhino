@@ -10,6 +10,7 @@ import static rhino.Context.reportError;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -57,20 +58,18 @@ public class NodeTransformer {
         // to save against upchecks if no finally blocks are used.
         hasFinally = false;
 
-        // Flatten all only if we are not using scope objects for block scope
-        boolean createScopeObjects =
-                tree.getType() != Token.FUNCTION || ((FunctionNode) tree).requiresActivation();
-        tree.flattenSymbolTable(!createScopeObjects);
+        // Block scopes only become scope objects if their variables have to be in one
+        function = tree.getType() == Token.FUNCTION ? (FunctionNode) tree : null;
+        tree.flattenSymbolTable();
 
         // uncomment to print tree before transformation
         if (Token.printTrees) System.out.println(tree.toStringTree(tree));
-        transformCompilationUnit_r(tree, tree, tree, createScopeObjects, inStrictMode, false);
+        transformCompilationUnit_r(tree, tree, tree, inStrictMode, false);
         if (tree instanceof FunctionNode) {
             // A generator initializes its parameters outside its body, see IRFactory
             Node paramInit = ((FunctionNode) tree).getGeneratorParamInitBlock();
             if (paramInit != null) {
-                transformCompilationUnit_r(
-                        tree, paramInit, tree, createScopeObjects, inStrictMode, false);
+                transformCompilationUnit_r(tree, paramInit, tree, inStrictMode, false);
             }
         }
     }
@@ -79,7 +78,6 @@ public class NodeTransformer {
             final ScriptNode tree,
             final Node parent,
             Scope scope,
-            boolean createScopeObjects,
             boolean inStrictMode,
             boolean inLoop) {
         Node node = null;
@@ -97,9 +95,13 @@ public class NodeTransformer {
             }
 
             int type = node.getType();
-            if ((type == Token.BLOCK || type == Token.LOOP || type == Token.ARRAYCOMP)
-                    && (node instanceof Scope)
-                    && !createScopeObjects
+            boolean isBlockScope =
+                    (type == Token.BLOCK || type == Token.LOOP || type == Token.ARRAYCOMP)
+                            && node instanceof Scope
+                            && ((Scope) node).getSymbolTable() != null;
+            boolean inFrame =
+                    isBlockScope && areFrameVariables(((Scope) node).getSymbolTable().keySet());
+            if (inFrame
                     && inLoop
                     && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6) {
                 // The scope is not reified, so its bindings keep the same slots for the whole
@@ -107,37 +109,33 @@ public class NodeTransformer {
                 // it does.
                 addScopeReinit((Scope) node);
             }
-            if (createScopeObjects
-                    && (type == Token.BLOCK || type == Token.LOOP || type == Token.ARRAYCOMP)
-                    && (node instanceof Scope)) {
+            if (isBlockScope && !inFrame) {
                 Scope newScope = (Scope) node;
-                if (newScope.getSymbolTable() != null) {
-                    // transform to let statement so we get a with statement
-                    // created to contain scoped let variables
-                    Node let = new Node(type == Token.ARRAYCOMP ? Token.LETEXPR : Token.LET);
-                    Node innerLet = new Node(Token.LET);
-                    let.addChildToBack(innerLet);
-                    List<Boolean> constFlags = new ArrayList<>();
-                    for (Symbol symbol : newScope.getSymbolTable().values()) {
-                        Node name = Node.newString(Token.NAME, symbol.getName());
-                        // Const bindings must be created uninitialized, so that the
-                        // declaration itself can initialize them. A loop scope is
-                        // excluded: it belongs to a for-in/of head, whose bindings are
-                        // declared afresh in each iteration's own scope, and all this
-                        // one does is shadow an outer binding of the same name while
-                        // the iterated expression is evaluated.
-                        constFlags.add(
-                                symbol.getDeclType() == Symbol.Type.CONST
-                                        && (type == Token.BLOCK || type == Token.ARRAYCOMP));
-                        innerLet.addChildToBack(name);
-                    }
-                    putConstFlags(innerLet, constFlags);
-                    newScope.setSymbolTable(null); // so we don't transform again
-                    Node oldNode = node;
-                    node = replaceCurrent(parent, previous, node, let);
-                    type = node.getType();
-                    let.addChildToBack(oldNode);
+                // transform to let statement so we get a with statement
+                // created to contain scoped let variables
+                Node let = new Node(type == Token.ARRAYCOMP ? Token.LETEXPR : Token.LET);
+                Node innerLet = new Node(Token.LET);
+                let.addChildToBack(innerLet);
+                List<Boolean> constFlags = new ArrayList<>();
+                for (Symbol symbol : newScope.getSymbolTable().values()) {
+                    Node name = Node.newString(Token.NAME, symbol.getName());
+                    // Const bindings must be created uninitialized, so that the
+                    // declaration itself can initialize them. A loop scope is
+                    // excluded: it belongs to a for-in/of head, whose bindings are
+                    // declared afresh in each iteration's own scope, and all this
+                    // one does is shadow an outer binding of the same name while
+                    // the iterated expression is evaluated.
+                    constFlags.add(
+                            symbol.getDeclType() == Symbol.Type.CONST
+                                    && (type == Token.BLOCK || type == Token.ARRAYCOMP));
+                    innerLet.addChildToBack(name);
                 }
+                putConstFlags(innerLet, constFlags);
+                newScope.setSymbolTable(null); // so we don't transform again
+                Node oldNode = node;
+                node = replaceCurrent(parent, previous, node, let);
+                type = node.getType();
+                let.addChildToBack(oldNode);
             }
 
             Node checked = checkInitialized(node);
@@ -274,7 +272,6 @@ public class NodeTransformer {
                                         tree,
                                         store,
                                         scope,
-                                        createScopeObjects,
                                         inStrictMode,
                                         inLoop);
                             }
@@ -344,10 +341,13 @@ public class NodeTransformer {
                             // We have a let statement or expression rather than a
                             // let declaration. A CONST child means a "for (const ...; ...)"
                             // head that createFor split into a scope of its own.
-                            boolean createWith =
-                                    tree.getType() != Token.FUNCTION
-                                            || ((FunctionNode) tree).requiresActivation();
-                            node = visitLet(createWith, parent, previous, node);
+                            boolean createScope =
+                                    !areFrameVariables(ScopeAnalysis.declaredNames(node));
+                            Node body = child.getNext();
+                            if (body != null && body.getType() == Token.LOOP) {
+                                transformIterations(body, createScope);
+                            }
+                            node = visitLet(createScope, parent, previous, node);
                             break;
                         }
                         // fall through to process let declaration...
@@ -387,22 +387,6 @@ public class NodeTransformer {
                         break;
                     }
 
-                case Token.ITERATION:
-                    {
-                        // A reified iteration environment is copied, so that the bindings the
-                        // iteration just finished handed to any closure it created stay as they
-                        // were. A flattened scope keeps one slot per binding for the whole call
-                        // and nothing can capture it, so the RESETVAR stores that addScopeReinit
-                        // prepends are all the freshness it needs.
-                        boolean copyScope =
-                                createScopeObjects
-                                        && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6;
-                        Node replacement = new Node(copyScope ? Token.SCOPE_REPLACE : Token.EMPTY);
-                        replacement.setLineColumnNumber(node.getLineno(), node.getColumn());
-                        node = replaceCurrent(parent, previous, node, replacement);
-                        break;
-                    }
-
                 case Token.ITERATION_SCOPE:
                     {
                         // A for-in/of head binds afresh on each iteration rather than carrying
@@ -416,7 +400,8 @@ public class NodeTransformer {
                         // nothing can capture it, so INITCONSTVAR storing into that slot again
                         // is all the freshness it needs.
                         Node replacement;
-                        if (createScopeObjects
+                        Object[] names = (Object[]) node.getProp(Node.OBJECT_IDS_PROP);
+                        if (!isFrameVariable((String) names[0])
                                 && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6) {
                             replacement = new Node(Token.BLOCK);
                             replacement.addChildToBack(new Node(Token.LEAVE_SCOPE));
@@ -432,7 +417,7 @@ public class NodeTransformer {
                 case Token.TYPEOFNAME:
                     {
                         Scope defining = scope.getDefiningScope(node.getString());
-                        if (defining != null) {
+                        if (defining != null && isFrameVariable(node.getString())) {
                             node.setScope(defining);
                         }
                     }
@@ -484,7 +469,7 @@ public class NodeTransformer {
                 case Token.DELPROP:
                     {
                         // Turn name to var for faster access if possible
-                        if (createScopeObjects) {
+                        if (function == null) {
                             break;
                         }
                         Node nameSource;
@@ -503,6 +488,9 @@ public class NodeTransformer {
                             break; // already have a scope set
                         }
                         String name = nameSource.getString();
+                        if (!isFrameVariable(name)) {
+                            break;
+                        }
                         Scope defining = scope.getDefiningScope(name);
                         if (defining != null) {
                             nameSource.setScope(defining);
@@ -547,7 +535,6 @@ public class NodeTransformer {
                                         tree,
                                         (Node) propertyId,
                                         node instanceof Scope ? (Scope) node : scope,
-                                        createScopeObjects,
                                         inStrictMode,
                                         inLoop);
                             }
@@ -559,9 +546,34 @@ public class NodeTransformer {
                     tree,
                     node,
                     node instanceof Scope ? (Scope) node : scope,
-                    createScopeObjects,
                     inStrictMode,
                     inLoop || node.getType() == Token.LOOP);
+        }
+    }
+
+    private boolean isFrameVariable(String name) {
+        return function != null && function.isFrameVariable(name);
+    }
+
+    /** Returns whether the variables of a block are in the frame, which applies to all or none. */
+    private boolean areFrameVariables(Collection<String> names) {
+        return isFrameVariable(names.isEmpty() ? "" : names.iterator().next());
+    }
+
+    /**
+     * Transforms what starts the iterations of a loop. A reified iteration environment is copied,
+     * so that the bindings the iteration just finished handed to any closure it created stay as
+     * they were. A flattened scope keeps one slot per binding for the whole call and nothing can
+     * capture it, so the RESETVAR stores that addScopeReinit prepends are all the freshness it
+     * needs.
+     */
+    private void transformIterations(Node loop, boolean inScopeObject) {
+        boolean copyScope =
+                inScopeObject && compilerEnv.getLanguageVersion() >= Context.VERSION_ES6;
+        for (Node child = loop.getFirstChild(); child != null; child = child.getNext()) {
+            if (child.getType() == Token.ITERATION) {
+                child.setType(copyScope ? Token.SCOPE_REPLACE : Token.EMPTY);
+            }
         }
     }
 
@@ -644,6 +656,8 @@ public class NodeTransformer {
             return;
         }
         List<String> initializedOnEntry = namesInitializedOnEntry(scope);
+        // the statements of a comprehension are followed by an expression
+        Node body = scope.getType() == Token.ARRAYCOMP ? scope.getFirstChild() : scope;
         Node previous = null;
         for (Symbol symbol : symbolTable.values()) {
             if (!symbol.isDeclTypeLexical() || initializedOnEntry.contains(symbol.getName())) {
@@ -654,9 +668,9 @@ public class NodeTransformer {
             Node reset = new Node(Token.RESETVAR, name);
             reset.setLineColumnNumber(scope.getLineno(), scope.getColumn());
             if (previous == null) {
-                scope.addChildToFront(reset);
+                body.addChildToFront(reset);
             } else {
-                scope.addChildAfter(reset, previous);
+                body.addChildAfter(reset, previous);
             }
             previous = reset;
         }
@@ -904,5 +918,7 @@ public class NodeTransformer {
     private Deque<Node> loops;
     private Deque<Node> loopEnds;
     private boolean hasFinally;
+    // the function being transformed, or null for a script
+    private FunctionNode function;
     private CompilerEnvirons compilerEnv;
 }

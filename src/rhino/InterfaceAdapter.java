@@ -36,10 +36,19 @@ public class InterfaceAdapter {
         if (!cl.isInterface()) throw new IllegalArgumentException();
 
         VarScope topScope = ScriptRuntime.getTopCallScope(cx);
+        ContextFactory cf = cx.getFactory();
+        InterfaceFactory factory = InterfaceAdapter.factory;
+        if (factory != null && object instanceof Callable) {
+            ScriptCallback callback = new ScriptCallback(cf, (Callable) object, topScope);
+            Object result = factory.create(cl, callback);
+            if (result != null) {
+                callback.setSelf(result);
+                return result;
+            }
+        }
         ClassCache cache = ClassCache.get(topScope);
         InterfaceAdapter adapter;
         adapter = (InterfaceAdapter) cache.getInterfaceAdapter(cl);
-        ContextFactory cf = cx.getFactory();
         if (adapter == null) {
             if (object instanceof Callable) {
                 Method[] methods = cl.getMethods();
@@ -79,15 +88,6 @@ public class InterfaceAdapter {
             }
             adapter = new InterfaceAdapter(cf, cl);
             cache.cacheInterfaceAdapter(cl, adapter);
-        }
-        InterfaceFactory factory = InterfaceAdapter.factory;
-        if (factory != null && object instanceof Callable) {
-            ScriptCallback callback = new ScriptCallback(cf, (Callable) object, topScope);
-            Object result = factory.create(cl, callback);
-            if (result != null) {
-                callback.setSelf(result);
-                return result;
-            }
         }
         return newInterfaceProxy(adapter.proxyHelper, cf, adapter, object, topScope);
     }

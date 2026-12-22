@@ -42,8 +42,8 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
 
     private final JSCode<T> code;
     private final JSCode<T> constructor;
-    // the tree of the code if it is plain interpreted code, or null
-    private final TreeFunction tree;
+    // the trees of the code and the constructor if they are plain interpreted code, or null
+    private final TreeFunction tree, constructorTree;
     private ScopeLayout activationLayout;
 
     /** For some functions of Math, what {@link NativeMath#apply} needs to run it, otherwise 0. */
@@ -65,6 +65,8 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
     private final String name;
     private final int languageVersion;
     private final int paramAndVarCount;
+    // for functions with an activation, whether each parameter and variable is in the frame instead
+    private boolean[] isFrameVar;
     private final int paramCount;
     private final int arity; // number of params before first default for reporting as length
     private final int functionType;
@@ -114,6 +116,10 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
         }
         this.constructor = isClassConstructor ? code : constructor;
         tree = this.code instanceof InterpreterData ? ((InterpreterData<?>) this.code).tree : null;
+        constructorTree =
+                this.constructor instanceof InterpreterData
+                        ? ((InterpreterData<?>) this.constructor).tree
+                        : null;
         this.parent = parent;
         this.paramAndVarNames = paramAndVarNames;
         this.paramIsConst = paramIsConst;
@@ -182,37 +188,51 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
     }
 
     private ScopeLayout createActivationLayout() {
-        int count = getParamAndVarCount();
-        boolean hasArguments = false;
+        int count = getParamAndVarCount(), params = getParamCount();
+        var names = new ArrayList<String>(count + 1);
         for (int i = 0; i < count; i++) {
-            hasArguments |= "arguments".equals(getParamOrVarName(i));
-        }
-        int size = hasArguments ? count : count + 1;
-        String[] names = new String[size];
-        int[] attributes = new int[size];
-        Object[] values = new Object[size];
-        // the parameter of rest arguments is a variable too
-        int params = getParamCount();
-        for (int i = 0; i < size; i++) {
-            names[i] = i < count ? getParamOrVarName(i) : "arguments";
-            attributes[i] = ScriptableObject.PERMANENT;
-            values[i] = i < count ? Undefined.instance : ScopeLayout.ABSENT;
-            if (i >= params && i < count) {
-                if (getParamOrVarConst(i)
-                        && !(requiresArgumentObject() && "arguments".equals(names[i]))) {
-                    attributes[i] = ScriptableObject.CONST;
-                    values[i] = UniqueTag.UNINITIALIZED;
-                } else if (!hasNoFunctionStatementNamed(names[i])) {
-                    values[i] = ScopeLayout.ABSENT;
-                }
+            // arguments are copied to all parameters
+            if (i < params || !isFrameVar[i]) {
+                names.add(getParamOrVarName(i));
             }
         }
-        return new ScopeLayout(names, attributes, values);
+        if (!names.contains("arguments")) {
+            names.add("arguments");
+        }
+        int size = names.size();
+        int[] attributes = new int[size];
+        Object[] values = new Object[size];
+        for (int i = 0, index = 0; i < count; i++) {
+            if (i >= params && isFrameVar[i]) continue;
+            String name = names.get(index);
+            attributes[index] = ScriptableObject.PERMANENT;
+            values[index] = Undefined.instance;
+            if (i >= params) {
+                if (getParamOrVarConst(i)
+                        && !(requiresArgumentObject() && "arguments".equals(name))) {
+                    attributes[index] = ScriptableObject.CONST;
+                    values[index] = UniqueTag.UNINITIALIZED;
+                } else if (!hasNoFunctionStatementNamed(name)) {
+                    values[index] = ScopeLayout.ABSENT;
+                }
+            }
+            index++;
+        }
+        if (values[size - 1] == null) {
+            attributes[size - 1] = ScriptableObject.PERMANENT;
+            values[size - 1] = ScopeLayout.ABSENT;
+        }
+        return new ScopeLayout(names.toArray(new String[0]), attributes, values);
     }
 
     /** Returns the tree a call of this function runs, or null if it runs any other code. */
     TreeFunction getTree() {
         return tree;
+    }
+
+    /** Returns the tree that constructs objects, or null if any other code does. */
+    TreeFunction getConstructorTree() {
+        return constructorTree;
     }
 
     public List<JSDescriptor<JSFunction>> getNestedFunctions() {
@@ -433,6 +453,7 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
         public int arity; // number of params before first default for reporting as length
         public boolean hasDefaultParameters;
         public boolean requiresActivationFrame;
+        boolean[] isFrameVar;
         public boolean requiresArgumentObject;
         public boolean declaredAsFunctionExpression;
         public boolean isClassConstructor;
@@ -513,6 +534,9 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
                             declaredAsFunctionExpression,
                             kindFlags(),
                             functionType);
+            if (requiresActivationFrame) {
+                result.isFrameVar = isFrameVar;
+            }
             consumer.accept(result);
             var nested = new ArrayList<JSDescriptor<JSFunction>>(nestedFunctions.size());
             for (var child : nestedFunctions) {

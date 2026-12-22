@@ -18,8 +18,8 @@ abstract class JavaMember {
     /** Used for names that only the general code can handle. */
     static final JavaMember NONE = new JavaMember() {};
 
-    /** The class of the last object this member returned that was plain. */
-    private PlainClass plainClass;
+    /** The classes of the last objects this member returned that were plain. */
+    PlainClass plainClass;
 
     /**
      * Returns the value of this member for the object in {@link TreeFrame#javaObject}, like {@link
@@ -45,21 +45,20 @@ abstract class JavaMember {
     final Object toScript(TreeFrame f, Object value, TypeInfo type) {
         WrapFactory factory = f.cx.getWrapFactory();
         Class<?> cl = value.getClass();
-        PlainClass plain = plainClass;
-        if (plain != null
-                && plain.cl == cl
-                && plain.factory == factory
-                && plain.declaredType == type) {
-            f.java = value;
-            f.javaClass = plain;
-            return TreeNode.JAVA;
+        for (PlainClass plain = plainClass; plain != null; plain = plain.next) {
+            if (plain.cl == cl && plain.factory == factory && plain.declaredType == type) {
+                f.java = value;
+                f.javaClass = plain;
+                return TreeNode.JAVA;
+            }
         }
         if ((cl == String.class || cl == Boolean.class) && !factory.isJavaPrimitiveWrap()) {
             return value;
         }
         Object wrapped = factory.wrap(f.cx, f.topLevel(), value, type);
         if (PlainClass.isPlain(wrapped, value)) {
-            plainClass = new PlainClass(factory, (NativeJavaObject) wrapped, type);
+            plainClass =
+                    new PlainClass(factory, (NativeJavaObject) wrapped, type, plainClass);
         }
         return wrapped;
     }

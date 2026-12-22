@@ -221,7 +221,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
                     TreeCompiler.compile(
                             compilerEnv,
                             scriptOrFn,
-                            builder.requiresActivationFrame,
                             itsData.itsRegExpLiterals,
                             itsData.itsTemplateLiterals);
         }
@@ -364,7 +363,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
 
             case Token.RESETVAR:
                 {
-                    if (builder.requiresActivationFrame) Kit.codeBug();
                     int varIndex = scriptOrFn.getIndexForNameNode(child);
                     if (node.getIntProp(Node.TDZ_CHECK_PROP, 0) != 0) {
                         addIndexOp(Icode.RESETVAR_UNINITIALIZED, varIndex);
@@ -1129,10 +1127,8 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
             case Token.TYPEOFNAME:
                 {
                     int index = -1;
-                    // use typeofname if an activation frame exists
-                    // since the vars all exist there instead of in jregs
-                    if (itsInFunctionFlag && !builder.requiresActivationFrame)
-                        index = scriptOrFn.getIndexForNameNode(node);
+                    // variables in the frame have a scope
+                    if (itsInFunctionFlag) index = scriptOrFn.getIndexForNameNode(node);
                     if (index == -1) {
                         addStringOp(Icode.TYPEOFNAME, node.getString());
                         stackChange(1);
@@ -1165,7 +1161,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
 
             case Token.GETVAR:
                 {
-                    if (builder.requiresActivationFrame) Kit.codeBug();
                     int index = scriptOrFn.getIndexForNameNode(node);
                     addVarOp(Token.GETVAR, index);
                     stackChange(1);
@@ -1174,7 +1169,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
 
             case Token.SETVAR:
                 {
-                    if (builder.requiresActivationFrame) Kit.codeBug();
                     int index = scriptOrFn.getIndexForNameNode(child);
                     child = child.getNext();
                     visitExpression(child, 0);
@@ -1185,7 +1179,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
             case Token.SETCONSTVAR:
             case Token.INITCONSTVAR:
                 {
-                    if (builder.requiresActivationFrame) Kit.codeBug();
                     int index = scriptOrFn.getIndexForNameNode(child);
                     child = child.getNext();
                     visitExpression(child, 0);
@@ -1457,7 +1450,6 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
         switch (childType) {
             case Token.GETVAR:
                 {
-                    if (builder.requiresActivationFrame) Kit.codeBug();
                     int i = scriptOrFn.getIndexForNameNode(child);
                     addVarOp(Icode.VAR_INC_DEC, i);
                     addUint8(incrDecrMask);
