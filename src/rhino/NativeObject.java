@@ -98,6 +98,11 @@ public class NativeObject extends ScriptableObject implements Map {
     }
 
     @Override
+    boolean hasPlainProperties() {
+        return getClass() == NativeObject.class;
+    }
+
+    @Override
     public String getClassName() {
         return "Object";
     }

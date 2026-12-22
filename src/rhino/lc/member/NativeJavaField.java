@@ -15,6 +15,9 @@ public final class NativeJavaField {
     private final TypeInfo type;
     private final boolean generic;
 
+    /** What interpreted code uses to access this field, created on first use. */
+    public volatile Object accessor;
+
     public NativeJavaField(Field field, TypeInfoFactory typeFactory) {
         this.field = field;
         this.isFinal = Modifier.isFinal(field.getModifiers());

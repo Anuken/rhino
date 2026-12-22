@@ -58,6 +58,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         }
 
         RhinoException.registerInterpreterMethod(Interpreter.class, "interpretLoop");
+        RhinoException.registerInterpreterMethod(TreeFunction.class, "invoke");
     }
 
     private static class InterpreterCompilationResult<T extends ScriptOrFn<T>>
@@ -3158,7 +3159,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             }
 
             if (fun instanceof JSFunction
-                    && ((JSFunction) fun).getDescriptor().getCode() instanceof InterpreterData) {
+                    && canEnterFrame(cx, ((JSFunction) fun).getDescriptor().getCode())) {
                 JSFunction ifun = (JSFunction) fun;
 
                 JSDescriptor<JSFunction> desc = ifun.getDescriptor();
@@ -3273,7 +3274,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
 
             Object lhs = frame.stack[frame.stackTop];
             if (lhs instanceof JSFunction
-                    && ((JSFunction) lhs).getConstructor() instanceof InterpreterData
+                    && canEnterFrame(cx, ((JSFunction) lhs).getConstructor())
                     && !((JSFunction) lhs).getDescriptor().isClassConstructor()) {
                 JSFunction f = (JSFunction) lhs;
 
@@ -4460,6 +4461,11 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         }
         frame.throwable = throwable;
         return frame;
+    }
+
+    /** Returns whether code called from bytecode should run in the same interpreter loop. */
+    private static boolean canEnterFrame(Context cx, JSCode<?> code) {
+        return code instanceof InterpreterData && !((InterpreterData<?>) code).runsAsTree(cx);
     }
 
     private static Scriptable getApplyThis(

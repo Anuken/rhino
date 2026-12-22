@@ -37,6 +37,13 @@ final class NativeMath extends ScriptableObject {
     private static final double LG6 = 1.5313837699209373e-01;
     private static final double LG7 = 1.4798198605116586e-01;
 
+    /** The functions that {@link #apply} handles. */
+    private static final String[] OPERATIONS = {
+        "abs", "ceil", "cos", "floor", "round", "sin", "sqrt", "trunc", "atan2", "max", "min", "pow"
+    };
+
+    private static final int FIRST_BINARY = 9;
+
     private static final ClassDescriptor DESCRIPTOR;
 
     static {
@@ -92,10 +99,60 @@ final class NativeMath extends ScriptableObject {
     }
 
     static Object init(Context cx, VarScope scope, boolean sealed) {
-        return DESCRIPTOR.populateGlobal(cx, scope, new NativeMath(), sealed);
+        NativeMath math = new NativeMath();
+        Object result = DESCRIPTOR.populateGlobal(cx, scope, math, sealed);
+        for (int i = 0; i < OPERATIONS.length; i++) {
+            Object function = math.get(OPERATIONS[i], math);
+            if (function instanceof JSFunction) {
+                ((JSFunction) function).getDescriptor().mathOperation = i + 1;
+            }
+        }
+        return result;
+    }
+
+    /** Returns how many arguments {@link #apply} needs for an operation. */
+    static int argumentCount(int operation) {
+        return operation >= FIRST_BINARY ? 2 : 1;
+    }
+
+    /** Calls the function of {@link JSDescriptor#mathOperation} without boxing. */
+    static double apply(int operation, double x, double y) {
+        switch (operation) {
+            case 1:
+                return Math.abs(x);
+            case 2:
+                return Math.ceil(x);
+            case 3:
+                return Double.isInfinite(x) ? Double.NaN : Math.cos(x);
+            case 4:
+                return Math.floor(x);
+            case 5:
+                return round(x);
+            case 6:
+                return Double.isInfinite(x) ? Double.NaN : Math.sin(x);
+            case 7:
+                return Math.sqrt(x);
+            case 8:
+                return x < 0.0 ? Math.ceil(x) : Math.floor(x);
+            case FIRST_BINARY:
+                return Math.atan2(x, y);
+            case FIRST_BINARY + 1:
+                return Math.max(x, y);
+            case FIRST_BINARY + 2:
+                return Math.min(x, y);
+            case FIRST_BINARY + 3:
+                return pow(x, y);
+            default:
+                throw Kit.codeBug();
+        }
     }
 
     private NativeMath() {}
+
+    @Override
+    boolean hasPlainProperties() {
+        return true;
+    }
 
     @Override
     public String getClassName() {
@@ -635,7 +692,10 @@ final class NativeMath extends ScriptableObject {
     private static Object pow(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
-        double y = ScriptRuntime.toNumber(args, 1);
+        return ScriptRuntime.wrapNumber(pow(x, ScriptRuntime.toNumber(args, 1)));
+    }
+
+    private static double pow(double x, double y) {
         double result;
         if (Double.isNaN(y)) {
             // y is NaN, result is always NaN
@@ -686,7 +746,7 @@ final class NativeMath extends ScriptableObject {
                 }
             }
         }
-        return ScriptRuntime.wrapNumber(result);
+        return result;
     }
 
     private static Object random(
@@ -696,7 +756,10 @@ final class NativeMath extends ScriptableObject {
 
     private static Object round(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
-        double x = ScriptRuntime.toNumber(args, 0);
+        return ScriptRuntime.wrapNumber(round(ScriptRuntime.toNumber(args, 0)));
+    }
+
+    private static double round(double x) {
         // Doubles with |x| >= 2^52 are integers already; Math.round would also
         // saturate at Long.MAX_VALUE for |x| >= 2^63
         if (!Double.isNaN(x) && !Double.isInfinite(x) && Math.abs(x) < 0x1p52) {
@@ -713,7 +776,7 @@ final class NativeMath extends ScriptableObject {
                 x = l;
             }
         }
-        return ScriptRuntime.wrapNumber(x);
+        return x;
     }
 
     private static Object sign(

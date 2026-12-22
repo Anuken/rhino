@@ -54,6 +54,15 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
         initMembers();
     }
 
+    /** Creates a wrapper for an object whose members are known. */
+    NativeJavaObject(VarScope scope, Object javaObject, TypeInfo type, JavaMembers members) {
+        this.parent = scope;
+        this.javaObject = javaObject;
+        this.staticType = type;
+        this.members = members;
+        fieldAndMethods = members.getFieldAndMethodsObjects(scope, javaObject, false);
+    }
+
     protected void initMembers() {
         Class<?> dynamicType;
         if (javaObject != null) {
@@ -90,6 +99,15 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
             return fieldAndMethod;
         }
         return members.get(this, parent, name, javaObject, false);
+    }
+
+    /**
+     * Returns what a name means for all objects of this class with the same members, or null if
+     * {@link #get(String, Scriptable)} may do something else. If call is true, this is for a method
+     * call with the name.
+     */
+    JavaMember resolve(String name, boolean call) {
+        return getClass() == NativeJavaObject.class ? members.resolve(name, false, call) : null;
     }
 
     /** Returns the mapping of type variables to the type arguments of the static type. */

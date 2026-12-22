@@ -270,7 +270,7 @@ public abstract class RhinoException extends RuntimeException {
     public ScriptStackElement[] getScriptStack(int limit, String hideFunction) {
         List<ScriptStackElement> list = new ArrayList<>();
         ScriptStackElement[][] interpreterStack = null;
-        if (interpreterStackInfo != null) {
+        if (this.interpreterStack != null) {
             Evaluator eval = Context.createInterpreter();
             if (eval instanceof AInterpreter<?, ?> interpreter)
                 interpreterStack = interpreter.getScriptStackElements(this);
@@ -348,7 +348,7 @@ public abstract class RhinoException extends RuntimeException {
     private static final ArrayList<InterpreterMethod> interpreters = new ArrayList<>();
 
     public static void registerInterpreterMethod(
-            Class<? extends AInterpreter> clazz, String methodName) {
+            Class<?> clazz, String methodName) {
         interpreters.add(new InterpreterMethod(clazz.getName(), methodName));
     }
 
@@ -362,7 +362,7 @@ public abstract class RhinoException extends RuntimeException {
 
     @Override
     public void printStackTrace(PrintWriter s) {
-        if (interpreterStackInfo == null) {
+        if (interpreterStack == null) {
             super.printStackTrace(s);
         } else {
             s.print(generateStackTrace());
@@ -371,7 +371,7 @@ public abstract class RhinoException extends RuntimeException {
 
     @Override
     public void printStackTrace(PrintStream s) {
-        if (interpreterStackInfo == null) {
+        if (interpreterStack == null) {
             super.printStackTrace(s);
         } else {
             s.print(generateStackTrace());
@@ -432,6 +432,6 @@ public abstract class RhinoException extends RuntimeException {
 
     static volatile boolean compiledCodeCreated;
 
-    ACallFrame<?, ?> interpreterStackInfo;
-    int interpreterLineData;
+    /** The interpreted calls that led to this exception, or null. */
+    InterpreterStack interpreterStack;
 }

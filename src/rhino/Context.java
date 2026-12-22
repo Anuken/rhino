@@ -11,6 +11,7 @@ package rhino;
 import rhino.ast.AstRoot;
 import rhino.ast.ScriptNode;
 import rhino.classfile.ClassFileWriter.ClassSizeException;
+import rhino.config.RhinoConfig;
 import rhino.debug.DebuggableScript;
 import rhino.debug.Debugger;
 import rhino.lc.type.TypeInfo;
@@ -1256,8 +1257,14 @@ public class Context implements Closeable {
         // Annotate so we can check later to ensure no java code in
         // intervening frames
         isContinuationsTopCall = true;
-        return ScriptRuntime.doTopCall(
-                script, this, scope, Undefined.SCRIPTABLE_UNDEFINED, isStrict);
+        boolean treesWereDisabled = disableTrees();
+        try {
+            return ScriptRuntime.doTopCall(
+                    script, this, scope, Undefined.SCRIPTABLE_UNDEFINED, isStrict);
+        } finally {
+            treesDisabled = treesWereDisabled;
+            updateTreeDepthLimit();
+        }
     }
 
     public Object callFunctionWithContinuations(Callable callable, VarScope scope, Object[] args)
@@ -1277,8 +1284,19 @@ public class Context implements Closeable {
         // Annotate so we can check later to ensure no java code in
         // intervening frames
         isContinuationsTopCall = true;
-        return ScriptRuntime.doTopCall(
-                (JSFunction) callable, this, scope, Undefined.SCRIPTABLE_UNDEFINED, args, isStrict);
+        boolean treesWereDisabled = disableTrees();
+        try {
+            return ScriptRuntime.doTopCall(
+                    (JSFunction) callable,
+                    this,
+                    scope,
+                    Undefined.SCRIPTABLE_UNDEFINED,
+                    args,
+                    isStrict);
+        } finally {
+            treesDisabled = treesWereDisabled;
+            updateTreeDepthLimit();
+        }
     }
 
     /**
@@ -1312,8 +1330,14 @@ public class Context implements Closeable {
     public Object resumeContinuation(Object continuation, VarScope scope, Object functionResult)
             throws ContinuationPending {
         Object[] args = {functionResult};
-        return Interpreter.restartContinuation(
-                (rhino.NativeContinuation) continuation, this, scope, args);
+        boolean treesWereDisabled = disableTrees();
+        try {
+            return Interpreter.restartContinuation(
+                    (rhino.NativeContinuation) continuation, this, scope, args);
+        } finally {
+            treesDisabled = treesWereDisabled;
+            updateTreeDepthLimit();
+        }
     }
 
     /**
@@ -2204,6 +2228,7 @@ public class Context implements Closeable {
         if (sealed) onSealedMutation();
         this.debugger = debugger;
         debuggerData = contextData;
+        updateTreeDepthLimit();
     }
 
     /**
@@ -2281,6 +2306,7 @@ public class Context implements Closeable {
         if (sealed) onSealedMutation();
         if (threshold < 0) throw new IllegalArgumentException();
         instructionThreshold = threshold;
+        updateTreeDepthLimit();
         setGenerateObserverCount(threshold > 0);
     }
 
@@ -2709,6 +2735,19 @@ public class Context implements Closeable {
         return createInterpreter();
     }
 
+    /** Runs functions entered from now on as bytecode. Returns whether they already were. */
+    boolean disableTrees() {
+        boolean wereDisabled = treesDisabled;
+        treesDisabled = true;
+        updateTreeDepthLimit();
+        return wereDisabled;
+    }
+
+    private void updateTreeDepthLimit() {
+        boolean enabled = !treesDisabled && debugger == null && instructionThreshold == 0;
+        treeDepthLimit = enabled ? MAX_TREE_DEPTH : 0;
+    }
+
     static String getSourcePositionFromStack(int[] linep) {
         Context cx = getCurrentContext();
         if (cx == null) return null;
@@ -2801,6 +2840,8 @@ public class Context implements Closeable {
         }
         return cx.isStrictMode();
     }
+
+    private static final int MAX_TREE_DEPTH = RhinoConfig.get("rhino.interpreter.treeDepth", 200);
 
     private final ContextFactory factory;
     private boolean sealed;
@@ -2912,7 +2953,19 @@ public class Context implements Closeable {
 
     // For the interpreter to store the last frame for error reports
     // etc. Previous frames can all be derived from this.
-    public ACallFrame<?, ?> lastInterpreterFrame;
+    public InterpreterFrame lastInterpreterFrame;
+
+    /** The bottom of the frames that run trees, which only calls from other code use. */
+    TreeFrame baseTreeFrame;
+
+    /**
+     * How many calls can be running as trees for another one to do so, see {@link TreeFunction}.
+     * Others run as bytecode: past this depth to spare the Java stack, or all of them if they are
+     * debugged, counted or captured by continuations.
+     */
+    int treeDepthLimit = MAX_TREE_DEPTH;
+
+    private boolean treesDisabled;
 
     // For instruction counting (interpreter only)
     int instructionCount;

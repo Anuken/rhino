@@ -1,0 +1,228 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+package rhino;
+
+import rhino.ast.FunctionNode;
+
+/**
+ * Interpreted code of a script or function, run by walking a tree of nodes. It is used in place of
+ * the bytecode of {@link InterpreterData} wherever possible, see {@link Context#treeDepthLimit}.
+ */
+final class TreeFunction {
+    final TreeStatement body;
+
+    /** Number of variables and temporaries. */
+    final int frameSize;
+
+    final int varCount;
+    private final boolean hasHandlers;
+
+    // the rest is copied from the descriptor
+    int paramCount;
+    boolean strict;
+    boolean isFunction, isArrow;
+    boolean activation;
+
+    /** Whether arguments have to be collected to an array instead of being put into the frame. */
+    boolean collectsArguments;
+
+    private boolean hasRestArg, needsArgumentsObject;
+    private boolean declaresFunctions;
+
+    TreeFunction(TreeStatement body, int varCount, int frameSize, boolean hasHandlers) {
+        this.body = body;
+        this.varCount = varCount;
+        this.frameSize = frameSize;
+        this.hasHandlers = hasHandlers;
+    }
+
+    void setDescriptor(JSDescriptor<?> descriptor) {
+        paramCount = descriptor.getParamCount();
+        strict = descriptor.isStrict();
+        isFunction = descriptor.getFunctionType() != 0;
+        isArrow = descriptor.getFunctionType() == FunctionNode.ARROW_FUNCTION;
+        activation = descriptor.requiresActivationFrame();
+        hasRestArg = descriptor.hasRestArg();
+        needsArgumentsObject = descriptor.requiresArgumentObject();
+        collectsArguments = activation || hasRestArg;
+        for (int i = 0; i < descriptor.getFunctionCount(); i++) {
+            if (descriptor.getFunction(i).getFunctionType() == FunctionNode.FUNCTION_STATEMENT) {
+                declaresFunctions = true;
+            }
+        }
+    }
+
+    /** Runs this code for a caller other than a tree. */
+    Object execute(
+            Context cx,
+            ScriptOrFn<?> function,
+            VarScope scope,
+            Object thisObj,
+            Object[] args,
+            Object newTarget) {
+        if (!ScriptRuntime.hasTopCall(cx)) Kit.codeBug();
+
+        InterpreterFrame previous = cx.lastInterpreterFrame;
+        NativeCall previousActivation = cx.currentActivationCall;
+        boolean previousStrict = cx.isStrictMode();
+        TreeFrame caller = TreeFrame.current(cx);
+        TreeFrame f = caller.takeCallee(frameSize);
+        if (!collectsArguments) {
+            System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, paramCount));
+        }
+        caller.putCallee(f);
+        try {
+            if (isFunction) {
+                scope = function.getDeclarationScope();
+            }
+            Object value = invoke(f, function, scope, thisObj, args, newTarget);
+            return value == TreeNode.NUMBER ? ScriptRuntime.wrapNumber(f.num) : value;
+        } catch (Throwable e) {
+            caller.unwind(previousActivation, previousStrict);
+            cx.lastInterpreterFrame = previous;
+            throw TreeNode.rethrow(e);
+        }
+    }
+
+    /**
+     * Runs this code in a frame whose parameters are set, or with an array of arguments if {@link
+     * #collectsArguments} is set. A number is left in the frame.
+     *
+     * <p>Calls that throw do not restore anything, that is up to whoever catches the exception. This
+     * method is on the Java stack exactly once for each frame, see {@link AInterpreter}.
+     */
+    Object invoke(
+            TreeFrame f,
+            ScriptOrFn<?> function,
+            VarScope scope,
+            Object thisObj,
+            Object[] args,
+            Object newTarget) {
+        Context cx = f.cx;
+        f.previous = cx.lastInterpreterFrame;
+        f.code = this;
+        f.function = function;
+        f.scope = scope;
+        f.thisObj = thisObj;
+        f.newTarget = newTarget;
+        TreeStatement statement = body;
+        f.statement = statement;
+        cx.lastInterpreterFrame = f;
+        boolean previousStrict = cx.isStrictMode();
+        if (isFunction) {
+            cx.setIsStrictMode(strict);
+        }
+
+        if (collectsArguments) {
+            prepare(f, args);
+        } else if (!isFunction) {
+            ScriptRuntime.initScript(
+                    function, thisObj, cx, scope, function.getDescriptor().isEvalFunction());
+        }
+        if (declaresFunctions) {
+            declareFunctions(f);
+        }
+
+        if (hasHandlers) {
+            runGuarded(f);
+        } else {
+            do {
+                f.statement = statement;
+                statement = statement.exec(f);
+            } while (statement != null);
+        }
+
+        Object result = f.result;
+        if (activation) {
+            ScriptRuntime.exitActivationFunction(cx);
+        }
+        cx.setIsStrictMode(previousStrict);
+        cx.lastInterpreterFrame = f.previous;
+        f.release();
+        return result;
+    }
+
+    private void prepare(TreeFrame f, Object[] args) {
+        if (activation) {
+            JSFunction function = (JSFunction) f.function;
+            f.scope =
+                    isArrow
+                            ? ScriptRuntime.createArrowFunctionActivation(
+                                    function, f.cx, f.scope, args, hasRestArg, needsArgumentsObject)
+                            : ScriptRuntime.createFunctionActivation(
+                                    function, f.cx, f.scope, args, hasRestArg, needsArgumentsObject);
+            ScriptRuntime.enterActivationFunction(f.cx, f.scope);
+            return;
+        }
+        int fixed = paramCount - 1;
+        System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, fixed));
+        Object[] rest = ScriptRuntime.emptyArgs;
+        if (args.length > fixed) {
+            rest = new Object[args.length - fixed];
+            System.arraycopy(args, fixed, rest, 0, rest.length);
+        }
+        f.vars[fixed] = f.cx.newArray(f.scope, rest);
+    }
+
+    private static void declareFunctions(TreeFrame f) {
+        JSDescriptor<?> descriptor = f.frameDescriptor();
+        for (int i = 0; i < descriptor.getFunctionCount(); i++) {
+            if (descriptor.getFunction(i).getFunctionType() == FunctionNode.FUNCTION_STATEMENT) {
+                Interpreter.initFunction(f.cx, f.scope, descriptor, i);
+            }
+        }
+    }
+
+    private void runGuarded(TreeFrame f) {
+        NativeCall activation = f.cx.currentActivationCall;
+        boolean strict = f.cx.isStrictMode();
+        TreeStatement statement = body;
+        while (true) {
+            try {
+                do {
+                    f.statement = statement;
+                    statement = statement.exec(f);
+                } while (statement != null);
+                return;
+            } catch (Throwable e) {
+                TreeStatement.Handler handler = findHandler(f, e);
+                if (handler == null) {
+                    throw TreeNode.rethrow(e);
+                }
+                f.unwind(activation, strict);
+                f.scope = (VarScope) f.vars[handler.scopeVar];
+                f.vars[handler.exceptionVar] = e;
+                statement = handler.target;
+            }
+        }
+    }
+
+    private static TreeStatement.Handler findHandler(TreeFrame f, Throwable e) {
+        TreeStatement.Handler handler = f.statement.handler;
+        if (handler == null) {
+            return null;
+        }
+        boolean onlyFinally = false;
+        if (e instanceof JavaScriptException
+                || e instanceof EcmaError
+                || e instanceof EvaluatorException) {
+            // scripts can catch their own exceptions
+        } else if (e instanceof ContinuationPending) {
+            return null;
+        } else if (e instanceof NativeGenerator.GeneratorClosedException) {
+            onlyFinally = true;
+        } else {
+            boolean catchJava = f.cx.hasFeature(Context.FEATURE_ENHANCED_JAVA_ACCESS);
+            if (e instanceof Error && !catchJava) {
+                return null;
+            }
+            onlyFinally = !catchJava;
+        }
+        while (handler != null && onlyFinally && !handler.isFinally) {
+            handler = handler.outer;
+        }
+        return handler;
+    }
+}

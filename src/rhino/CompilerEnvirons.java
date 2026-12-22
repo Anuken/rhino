@@ -9,9 +9,12 @@ package rhino;
 import java.util.Set;
 import rhino.Context.EvaluationMethod;
 import rhino.ast.ErrorCollector;
+import rhino.config.RhinoConfig;
 import rhino.sourcemap.SourceMapper;
 
 public class CompilerEnvirons {
+    private static final boolean TREES_ENABLED = RhinoConfig.get("rhino.interpreter.trees", true);
+
     public CompilerEnvirons() {
         errorReporter = DefaultErrorReporter.instance;
         languageVersion = Context.VERSION_ES6;
@@ -27,6 +30,8 @@ public class CompilerEnvirons {
     }
 
     public void initFromContext(Context cx) {
+        // trees read and write slots without locks
+        treeInterpreted = TREES_ENABLED && !cx.useThreadSafeObjects();
         setErrorReporter(cx.getErrorReporter());
         languageVersion = cx.getLanguageVersion();
         generateDebugInfo = (!cx.isGeneratingDebugChanged() || cx.isGeneratingDebug());
@@ -76,6 +81,11 @@ public class CompilerEnvirons {
     public void setLanguageVersion(int languageVersion) {
         Context.checkLanguageVersion(languageVersion);
         this.languageVersion = languageVersion;
+    }
+
+    /** Returns whether interpreted functions run as trees where possible. */
+    final boolean isTreeInterpreted() {
+        return treeInterpreted;
     }
 
     public final boolean isGenerateDebugInfo() {
@@ -298,6 +308,7 @@ public class CompilerEnvirons {
     private SourceCodeProvider sourceCodeProvider;
 
     private int languageVersion;
+    private boolean treeInterpreted = TREES_ENABLED;
     private boolean generateDebugInfo;
     private boolean reservedKeywordAsIdentifier;
     private boolean allowMemberExprAsFunctionName;

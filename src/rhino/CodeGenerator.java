@@ -216,6 +216,16 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
             itsData.literalIds = literalIds.toArray();
         }
 
+        if (compilerEnv.isTreeInterpreted()) {
+            itsData.tree =
+                    TreeCompiler.compile(
+                            compilerEnv,
+                            scriptOrFn,
+                            builder.requiresActivationFrame,
+                            itsData.itsRegExpLiterals,
+                            itsData.itsTemplateLiterals);
+        }
+
         if (Token.printICode) Interpreter.dumpICode(itsData, builder);
     }
 

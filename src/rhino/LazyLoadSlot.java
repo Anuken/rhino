@@ -16,7 +16,7 @@ public class LazyLoadSlot<T extends PropHolder<T>> extends StandardSlot<T> {
     @Override
     LazyLoadSlot<T> copySlot() {
         var newSlot = new LazyLoadSlot<T>(this);
-        newSlot.value = value;
+        newSlot.store(stored());
         newSlot.next = null;
         newSlot.orderedNext = null;
         return newSlot;
@@ -24,13 +24,14 @@ public class LazyLoadSlot<T extends PropHolder<T>> extends StandardSlot<T> {
 
     @Override
     public Object getValue(T start) {
-        Object val = this.value;
+        Object val = stored();
         if (val instanceof LazilyLoadedCtor) {
             LazilyLoadedCtor initializer = (LazilyLoadedCtor) val;
             try {
                 initializer.init();
             } finally {
-                this.value = val = initializer.getValue();
+                val = initializer.getValue();
+                store(val);
             }
         }
         return val;

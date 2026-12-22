@@ -30,7 +30,7 @@ public class NativeJavaMethod extends BaseFunction {
 
     final ExecutableBox[] methods;
     private final String functionName;
-    private volatile ResolvedOverload[] overloadCache;
+    volatile ResolvedOverload[] overloadCache;
 
     NativeJavaMethod(VarScope scope, ExecutableBox[] methods, String name) {
         super(scope);
@@ -126,6 +126,11 @@ public class NativeJavaMethod extends BaseFunction {
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    /** Returns whether this calls methods of a superclass, instead of what overrides them. */
+    boolean isSuper() {
+        return false;
     }
 
     /** Calls the method chosen for a call from JavaScript, with converted arguments. */

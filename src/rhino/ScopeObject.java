@@ -110,6 +110,13 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
      *     and a READONLY slot was found.
      */
     private boolean putImpl(Object key, int index, VarScope start, Object value, boolean isThrow) {
+        SlotMap<VarScope> map = getMap();
+        if (this == start
+                && map instanceof ScopeSlotMap
+                && key instanceof String
+                && ((ScopeSlotMap) map).put((String) key, value)) {
+            return true;
+        }
         Slot<VarScope> slot;
         if (this != start) {
             slot = getMap().query(key, index);
@@ -131,6 +138,10 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
      */
     @Override
     public boolean has(String name, VarScope start) {
+        SlotMap<VarScope> map = getMap();
+        if (map instanceof ScopeSlotMap) {
+            return ((ScopeSlotMap) map).has(name);
+        }
         return null != getMap().query(name, 0);
     }
 
@@ -163,6 +174,10 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
      */
     @Override
     public Object get(String name, VarScope start) {
+        SlotMap<VarScope> map = getMap();
+        if (map instanceof ScopeSlotMap) {
+            return ((ScopeSlotMap) map).get(name);
+        }
         var slot = getMap().query(name, 0);
         if (slot == null) {
             return Scriptable.NOT_FOUND;
@@ -223,6 +238,11 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
      */
     @Override
     public void defineProperty(String propertyName, Object value, int attributes) {
+        SlotMap<VarScope> map = getMap();
+        if (map instanceof ScopeSlotMap
+                && ((ScopeSlotMap) map).define(propertyName, value, attributes)) {
+            return;
+        }
         put(propertyName, this, value);
         setAttributes(propertyName, attributes);
     }
@@ -354,7 +374,7 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
             if ((attr & READONLY) == 0)
                 throw Context.reportRuntimeErrorById("msg.var.redecl", name);
             if ((attr & UNINITIALIZED_CONST) != 0) {
-                slot.value = value;
+                slot.store(value);
                 // clear the bit on const initialization
                 if (constFlag != UNINITIALIZED_CONST)
                     slot.setAttributes(attr & ~UNINITIALIZED_CONST);

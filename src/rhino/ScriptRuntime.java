@@ -2833,6 +2833,16 @@ public class ScriptRuntime {
         } else {
             scope = cx.topCallScope;
         }
+        if (enumObj.iterator instanceof ES6Iterator
+                && f instanceof JSFunction
+                && ((JSFunction) f).getDescriptor().advancesIterator) {
+            Object value = ((ES6Iterator) enumObj.iterator).advance(cx, scope);
+            if (value == Scriptable.NOT_FOUND) {
+                return Boolean.FALSE;
+            }
+            enumObj.currentId = value;
+            return Boolean.TRUE;
+        }
         Object r = f.call(cx, scope, enumObj.iterator, emptyArgs);
         Scriptable iteratorResult = toObject(cx, scope, r);
         Object done = ScriptableObject.getProperty(iteratorResult, ES6Iterator.DONE_PROPERTY);
@@ -3437,7 +3447,7 @@ public class ScriptRuntime {
                 || (slot.getClass() != StandardSlot.class && slot.getClass() != LazyLoadSlot.class)) {
             return null;
         }
-        Object value = slot.value;
+        Object value = slot.stored();
         return value instanceof JSFunction ? value : null;
     }
 
@@ -5194,6 +5204,17 @@ public class ScriptRuntime {
             String exceptionName,
             Context cx,
             VarScope scope) {
+        return newCatchScope(t, lastCatchScope, exceptionName, cx, scope, null);
+    }
+
+    /** The layout of the scope may be null. */
+    static VarScope newCatchScope(
+            Throwable t,
+            VarScope lastCatchScope,
+            String exceptionName,
+            Context cx,
+            VarScope scope,
+            ScopeLayout layout) {
         Object obj;
         boolean cacheObj;
 
@@ -5296,6 +5317,9 @@ public class ScriptRuntime {
         }
 
         var catchScope = new CatchScope(scope);
+        if (layout != null && ScopeSlotMap.isSupported(cx)) {
+            catchScope.setMap(new ScopeSlotMap(layout));
+        }
         // See ECMA 12.4
         if (exceptionName != null) {
             catchScope.defineProperty(exceptionName, obj, ScriptableObject.PERMANENT);

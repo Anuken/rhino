@@ -36,6 +36,10 @@ public abstract class ES6Iterator extends ScriptableObject {
             String name) {
         var global = desc.populateGlobal(cx, scope, obj, false);
         global.setPrototype(NativeIterator.getIteratorPrototype(scope));
+        Object next = global.get(NEXT_METHOD, global);
+        if (next instanceof JSFunction) {
+            ((JSFunction) next).getDescriptor().advancesIterator = true;
+        }
         if (sealed) {
             global.sealObject();
         }
@@ -72,7 +76,16 @@ public abstract class ES6Iterator extends ScriptableObject {
 
     protected abstract Object nextValue(Context cx, VarScope scope);
 
-    protected Object next(Context cx, VarScope scope) {
+    /** Returns the next value without creating a result object, or NOT_FOUND at the end. */
+    final Object advance(Context cx, VarScope scope) {
+        if (isDone(cx, scope) || exhausted) {
+            exhausted = true;
+            return Scriptable.NOT_FOUND;
+        }
+        return nextValue(cx, scope);
+    }
+
+    protected final Object next(Context cx, VarScope scope) {
         Object value = Undefined.instance;
         boolean done = isDone(cx, scope) || this.exhausted;
         if (!done) {

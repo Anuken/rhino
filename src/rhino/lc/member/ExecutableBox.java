@@ -37,6 +37,9 @@ public final class ExecutableBox {
     private final boolean varArgs;
     private final boolean isStatic;
 
+    /** What interpreted code uses to call this method, created on first use. */
+    public volatile Object invoker;
+
     private static boolean loggedGenericFailure;
 
     static void genericFailed(Member member, Throwable e) {
@@ -181,6 +184,29 @@ public final class ExecutableBox {
         return member.toString();
     }
 
+    /** Like {@link #invoke}, for a target and arguments that aren't delegators. */
+    public Object invokeConverted(Object target, Object[] args) {
+        try {
+            return asMethod().invoke(target, args);
+        } catch (IllegalAccessException e) {
+            return invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw rethrow(e);
+        } catch (Exception e) {
+            throw Context.throwAsScriptRuntimeEx(e);
+        }
+    }
+
+    private static RuntimeException rethrow(InvocationTargetException exception) {
+        Throwable e = exception;
+        do {
+            e = ((InvocationTargetException) e).getTargetException();
+        } while (e instanceof InvocationTargetException);
+        // Must allow ContinuationPending exceptions to propagate unhindered
+        if (e instanceof ContinuationPending) throw (ContinuationPending) e;
+        throw Context.throwAsScriptRuntimeEx(e);
+    }
+
     public Object invoke(Object target, Object[] args) {
         Method method = asMethod();
 
@@ -210,13 +236,7 @@ public final class ExecutableBox {
                 return method.invoke(target, args);
             }
         } catch (InvocationTargetException ite) {
-            // Must allow ContinuationPending exceptions to propagate unhindered
-            Throwable e = ite;
-            do {
-                e = ((InvocationTargetException) e).getTargetException();
-            } while ((e instanceof InvocationTargetException));
-            if (e instanceof ContinuationPending) throw (ContinuationPending) e;
-            throw Context.throwAsScriptRuntimeEx(e);
+            throw rethrow(ite);
         } catch (Exception ex) {
             throw Context.throwAsScriptRuntimeEx(ex);
         }

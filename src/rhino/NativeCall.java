@@ -35,6 +35,11 @@ public final class NativeCall extends DeclarationScope {
 
         this.originalArgs = (args == null) ? ScriptRuntime.emptyArgs : args;
 
+        if (ScopeSlotMap.isSupported(cx)) {
+            initVariables(cx, isArrow, argsHasRest, requiresArgumentObject);
+            return;
+        }
+
         // initialize values of arguments
         int paramAndVarCount = function.getParamAndVarCount();
         int paramCount = function.getParamCount();
@@ -90,6 +95,31 @@ public final class NativeCall extends DeclarationScope {
                 }
             }
         }
+    }
+
+    private void initVariables(
+            Context cx, boolean isArrow, boolean argsHasRest, boolean requiresArgumentObject) {
+        ScopeLayout layout = function.getDescriptor().getActivationLayout();
+        Object[] values = layout.initialValues.clone();
+        Object[] args = originalArgs;
+        int paramCount = function.getParamCount();
+        System.arraycopy(args, 0, values, 0, Math.min(args.length, paramCount));
+        if (argsHasRest) {
+            Object[] rest = ScriptRuntime.emptyArgs;
+            if (args.length > paramCount) {
+                rest = new Object[args.length - paramCount];
+                System.arraycopy(args, paramCount, rest, 0, rest.length);
+            }
+            values[paramCount] = cx.newArray(getParentScope(), rest);
+        }
+        if (requiresArgumentObject && !isArrow) {
+            // only a parameter replaces the arguments object, other variables start with it
+            int index = layout.indexOf("arguments");
+            if (index >= (argsHasRest ? paramCount + 1 : paramCount)) {
+                values[index] = new Arguments(this, cx);
+            }
+        }
+        setMap(new ScopeSlotMap(layout, values));
     }
 
     public Scriptable getHomeObject() {

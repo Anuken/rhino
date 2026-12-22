@@ -33,7 +33,8 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
             int maxCalleeArgs,
             Object[] literalIds,
             Map<Integer, Integer> longJumps,
-            int firstLinePC) {
+            int firstLinePC,
+            TreeFunction tree) {
         super(maxVars, maxLocals, maxStack, maxFrameArray, exceptionTable);
         this.itsStringTable = itsStringTable;
         this.itsDoubleTable = itsDoubleTable;
@@ -45,6 +46,7 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
         this.literalIds = literalIds;
         this.longJumps = longJumps;
         this.firstLinePC = firstLinePC;
+        this.tree = tree;
     }
 
     final String[] itsStringTable;
@@ -62,6 +64,9 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
     final Map<Integer, Integer> longJumps;
 
     final int firstLinePC;
+
+    /** Runs in place of the bytecode where possible. Null if it is never possible. */
+    final TreeFunction tree;
 
     private int icodeHashCode = 0;
 
@@ -88,6 +93,11 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
         return "An idata thing."; // itsSourceFile + ':' + itsName;
     }
 
+    /** Returns whether executing this code now runs its tree. */
+    boolean runsAsTree(Context cx) {
+        return tree != null && TreeFrame.current(cx).depth < cx.treeDepthLimit;
+    }
+
     @Override
     public Object execute(
             Context cx,
@@ -96,6 +106,9 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
             VarScope scope,
             Object thisObj,
             Object[] args) {
+        if (runsAsTree(cx)) {
+            return tree.execute(cx, executableObject, scope, thisObj, args, newTarget);
+        }
         return Interpreter.interpret(executableObject, this, cx, scope, thisObj, args, newTarget);
     }
 
@@ -136,6 +149,8 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
 
         int firstLinePC = -1; // PC for the first LINE icode
 
+        TreeFunction tree;
+
         public Builder() {
             itsICode = new byte[INITIAL_MAX_ICODE_LENGTH];
             itsStringTable = new String[INITIAL_STRINGTABLE_SIZE];
@@ -165,7 +180,8 @@ final class InterpreterData<T extends ScriptOrFn<T>> extends ACompilerData<T, In
                                 maxCalleeArgs,
                                 literalIds,
                                 jumpMap,
-                                firstLinePC);
+                                firstLinePC,
+                                tree);
             }
             return built;
         }

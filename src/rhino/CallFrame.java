@@ -23,7 +23,7 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
             ScriptOrFn<?> fnOrScript,
             InterpreterData<?> code,
             CallFrame parentFrame,
-            ACallFrame<?, ?> previousInterpreterFrame) {
+            InterpreterFrame previousInterpreterFrame) {
         super(cx, thisObj, newTarget, fnOrScript, code, parentFrame, previousInterpreterFrame);
         pcSourceLineStart = compilerData.firstLinePC;
 
@@ -40,7 +40,7 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
     /* Copy the frame for *continuations*. Here we want to make
     fresh copies of the stack and everything related to it. */
     CallFrame(
-            CallFrame original, CallFrame parentFrame, ACallFrame<?, ?> previousInterpreterFrame) {
+            CallFrame original, CallFrame parentFrame, InterpreterFrame previousInterpreterFrame) {
         super(original, parentFrame, previousInterpreterFrame);
         isContinuationsTopFrame = original.isContinuationsTopFrame;
 
@@ -58,7 +58,7 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
     CallFrame(
             CallFrame original,
             CallFrame parentFrame,
-            ACallFrame<?, ?> previousInterpreterFrame,
+            InterpreterFrame previousInterpreterFrame,
             boolean keepFrozen) {
         super(original, parentFrame, previousInterpreterFrame, false, keepFrozen);
         isContinuationsTopFrame = original.isContinuationsTopFrame;
@@ -194,8 +194,8 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
         return new CallFrame(this, false);
     }
 
-    CallFrame shallowCloneFrozen(ACallFrame<?, ?> newPreviousInterpreeterFrame) {
-        return new CallFrame(this, this.parentFrame, newPreviousInterpreeterFrame, true);
+    CallFrame shallowCloneFrozen(InterpreterFrame newPreviousInterpreterFrame) {
+        return new CallFrame(this, this.parentFrame, newPreviousInterpreterFrame, true);
     }
 
     void syncStateToFrame(CallFrame otherFrame) {
@@ -333,11 +333,6 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
     @Override
     public int getParentPC() {
         return parentPC;
-    }
-
-    @Override
-    public ACallFrame<?, ?> getPreviousInterpreterFrame() {
-        return previousInterpreterFrame;
     }
 
     @Override

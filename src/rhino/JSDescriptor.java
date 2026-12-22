@@ -42,6 +42,16 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
 
     private final JSCode<T> code;
     private final JSCode<T> constructor;
+    // the tree of the code if it is plain interpreted code, or null
+    private final TreeFunction tree;
+    private ScopeLayout activationLayout;
+
+    /** For some functions of Math, what {@link NativeMath#apply} needs to run it, otherwise 0. */
+    int mathOperation;
+
+    /** Whether this is the next method of iterators that {@link ES6Iterator#advance} can replace. */
+    boolean advancesIterator;
+
     private final JSDescriptor<?> parent;
     public List<JSDescriptor<JSFunction>> nestedFunctions;
     private final String[] paramAndVarNames;
@@ -103,6 +113,7 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
             this.code = code;
         }
         this.constructor = isClassConstructor ? code : constructor;
+        tree = this.code instanceof InterpreterData ? ((InterpreterData<?>) this.code).tree : null;
         this.parent = parent;
         this.paramAndVarNames = paramAndVarNames;
         this.paramIsConst = paramIsConst;
@@ -156,6 +167,52 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
 
     public JSCode<T> getConstructor() {
         return constructor;
+    }
+
+    /**
+     * Returns the variables of an activation of this function in ES6: the parameters and variables
+     * in order, and the arguments object unless one of them is named like it.
+     */
+    ScopeLayout getActivationLayout() {
+        ScopeLayout layout = activationLayout;
+        if (layout == null) {
+            layout = activationLayout = createActivationLayout();
+        }
+        return layout;
+    }
+
+    private ScopeLayout createActivationLayout() {
+        int count = getParamAndVarCount();
+        boolean hasArguments = false;
+        for (int i = 0; i < count; i++) {
+            hasArguments |= "arguments".equals(getParamOrVarName(i));
+        }
+        int size = hasArguments ? count : count + 1;
+        String[] names = new String[size];
+        int[] attributes = new int[size];
+        Object[] values = new Object[size];
+        // the parameter of rest arguments is a variable too
+        int params = getParamCount();
+        for (int i = 0; i < size; i++) {
+            names[i] = i < count ? getParamOrVarName(i) : "arguments";
+            attributes[i] = ScriptableObject.PERMANENT;
+            values[i] = i < count ? Undefined.instance : ScopeLayout.ABSENT;
+            if (i >= params && i < count) {
+                if (getParamOrVarConst(i)
+                        && !(requiresArgumentObject() && "arguments".equals(names[i]))) {
+                    attributes[i] = ScriptableObject.CONST;
+                    values[i] = UniqueTag.UNINITIALIZED;
+                } else if (!hasNoFunctionStatementNamed(names[i])) {
+                    values[i] = ScopeLayout.ABSENT;
+                }
+            }
+        }
+        return new ScopeLayout(names, attributes, values);
+    }
+
+    /** Returns the tree a call of this function runs, or null if it runs any other code. */
+    TreeFunction getTree() {
+        return tree;
     }
 
     public List<JSDescriptor<JSFunction>> getNestedFunctions() {
@@ -462,6 +519,12 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
                 nested.add(child.build(result, consumer));
             }
             result.nestedFunctions = Collections.unmodifiableList(nested);
+            if (code instanceof InterpreterData.Builder) {
+                TreeFunction tree = ((InterpreterData.Builder<T>) code).tree;
+                if (tree != null) {
+                    tree.setDescriptor(result);
+                }
+            }
             return result;
         }
 

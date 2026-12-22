@@ -12,6 +12,8 @@ import static rhino.ClassDescriptor.Destination.PROTO;
 import static rhino.UniqueTag.NOT_FOUND;
 
 import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Class ImporterTopLevel
@@ -48,6 +50,9 @@ import java.util.ArrayList;
  * @author Norris Boyd
  */
 public class ImporterTopLevel extends TopLevel {
+    // changes whenever a package is imported anywhere
+    private static volatile int importsVersion;
+
     private static final ClassDescriptor DESCRIPTOR;
 
     static {
@@ -87,7 +92,26 @@ public class ImporterTopLevel extends TopLevel {
             return result;
         }
 
-        private Object getPackageProperty(String name, Scriptable start) {
+        Object getPackageProperty(String name, Scriptable start) {
+            if (start != this) {
+                return findPackageProperty(name, start);
+            }
+            Map<String, Object> cache = packageProperties;
+            int version = importsVersion;
+            if (cache == null || cacheVersion != version) {
+                cache = new ConcurrentHashMap<>();
+                cacheVersion = version;
+                packageProperties = cache;
+            }
+            Object result = cache.get(name);
+            if (result == null) {
+                result = findPackageProperty(name, start);
+                cache.put(name, result);
+            }
+            return result;
+        }
+
+        private Object findPackageProperty(String name, Scriptable start) {
             Object result = NOT_FOUND;
             Scriptable scope = start;
             Object[] elements = getNativeJavaPackages(scope);
@@ -111,6 +135,10 @@ public class ImporterTopLevel extends TopLevel {
         }
 
         private final boolean topScopeFlag;
+
+        // the results of looking up names in all imported packages
+        private volatile Map<String, Object> packageProperties;
+        private volatile int cacheVersion;
     }
 
     public ImporterTopLevel() {
@@ -266,6 +294,9 @@ public class ImporterTopLevel extends TopLevel {
                 }
             }
             importedPackages.add(pkg);
+            // isolates share the list
+            importsVersion++;
+            SlotMapOwner.bindingsChanged();
         }
     }
 

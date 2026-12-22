@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import rhino.lc.ReflectUtils;
 import rhino.lc.member.ExecutableBox;
 import rhino.lc.member.ExecutableOverload;
@@ -127,6 +128,61 @@ class JavaMembers {
         var type = field.type();
         // Need to wrap the object before we return it.
         return cx.getWrapFactory().wrap(cx, ScriptableObject.getTopLevelScope(scope), got, type);
+    }
+
+    /**
+     * Returns what a name means for an object of the class, or for the class itself if isStatic is
+     * true. If call is true, this is what a method call with the name uses.
+     */
+    JavaMember resolve(String name, boolean isStatic, boolean call) {
+        Map<String, JavaMember> cache =
+                call
+                        ? isStatic ? resolvedStaticCalls : resolvedCalls
+                        : isStatic ? resolvedStatics : resolved;
+        JavaMember result = cache.get(name);
+        if (result == null) {
+            result = findMember(name, isStatic, call);
+            cache.put(name, result);
+        }
+        return result;
+    }
+
+    private JavaMember findMember(String name, boolean isStatic, boolean call) {
+        Object member = (isStatic ? staticMembers : members).get(name);
+        if (!isStatic && member == null) {
+            member = staticMembers.get(name);
+        }
+        if (member instanceof NativeJavaField) {
+            JavaField field = JavaField.of((NativeJavaField) member);
+            if (!call) {
+                return field;
+            }
+            // a field with a function in it comes first, which only some types can have
+            if (field.cl.isInterface() || field.cl.isAssignableFrom(BaseFunction.class)) {
+                return JavaMember.NONE;
+            }
+            NativeJavaMethod masked = getMaskedMethod(scope, name, isStatic);
+            return masked == null ? JavaMember.NONE : new JavaMember.Function(masked);
+        }
+        if (member != null && member.getClass() == ExecutableOverload.class) {
+            return new JavaMember.Function(function((ExecutableOverload) member));
+        }
+        if (member instanceof BeanProperty && !call) {
+            NativeJavaMethod getter = ((BeanProperty) member).getter;
+            return getter == null ? JavaMember.NONE : new JavaMember.Property(getter.methods[0]);
+        }
+        if (member == null && !isStatic && name.indexOf('(') < 0) {
+            return new JavaMember.Absent(name);
+        }
+        if (member == null
+                && !call
+                && !name.equals(NativeJavaClass.javaClassPropertyName)) {
+            Class<?> nested = NativeJavaClass.findNestedClass(cl, name);
+            if (nested != null) {
+                return new JavaMember.NestedClass(nested);
+            }
+        }
+        return JavaMember.NONE;
     }
 
     /** Returns the function object for the methods, shared by all objects of the class. */
@@ -978,6 +1034,10 @@ class JavaMembers {
     private final Map<String, ExecutableOverload.WithField> staticFieldAndMethods;
     private final Map<String, ExecutableOverload> maskedMethods = new HashMap<>();
     private final Map<String, ExecutableOverload> staticMaskedMethods = new HashMap<>();
+    private final Map<String, JavaMember> resolved = new ConcurrentHashMap<>();
+    private final Map<String, JavaMember> resolvedStatics = new ConcurrentHashMap<>();
+    private final Map<String, JavaMember> resolvedCalls = new ConcurrentHashMap<>();
+    private final Map<String, JavaMember> resolvedStaticCalls = new ConcurrentHashMap<>();
     NativeJavaMethod ctors; // we use NativeJavaMethod for ctor overload resolution
 }
 

@@ -22,7 +22,7 @@ public class LambdaSlot extends StandardSlot<Scriptable> {
     @Override
     LambdaSlot copySlot() {
         var newSlot = new LambdaSlot(this);
-        newSlot.value = value;
+        newSlot.store(stored());
         newSlot.getter = getter;
         newSlot.setter = setter;
         newSlot.next = null;
@@ -45,7 +45,7 @@ public class LambdaSlot extends StandardSlot<Scriptable> {
 
     @Override
     DescriptorInfo getPropertyDescriptor(Context cx, Scriptable scope) {
-        return new DescriptorInfo(getter == null ? value : getter.get(), getAttributes(), true);
+        return new DescriptorInfo(getter == null ? stored() : getter.get(), getAttributes(), true);
     }
 
     @Override

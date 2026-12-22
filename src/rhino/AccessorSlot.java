@@ -19,7 +19,7 @@ public class AccessorSlot extends StandardSlot<Scriptable> {
     @Override
     AccessorSlot copySlot() {
         var newSlot = new AccessorSlot(this);
-        newSlot.value = value;
+        newSlot.store(stored());
         newSlot.getter = getter;
         newSlot.setter = setter;
         newSlot.next = null;

@@ -36,6 +36,11 @@ final class FactoryAdapter {
     /** Bits of the arguments of each override that are wrapped, as JavaAdapter.callMethod takes. */
     final long[] wrappedArgs;
 
+    /** The classes of the last arguments of each override that had plain wrappers. */
+    private final PlainClass[][] plainArgs;
+
+    private final String[] names;
+
     final ExecutableBox[] constructors;
 
     /** The super$ methods by name, as the overloads they choose from. */
@@ -50,12 +55,16 @@ final class FactoryAdapter {
         overrides = new Method[methods.size()];
         parameterTypes = new Class<?>[methods.size()][];
         wrappedArgs = new long[methods.size()];
+        plainArgs = new PlainClass[methods.size()][];
+        names = new String[methods.size()];
         Map<String, List<ExecutableBox>> superMethods = new HashMap<>();
 
         for (int i = 0; i < overrides.length; i++) {
             Method method = methods.get(i).method;
             overrides[i] = method;
+            names[i] = method.getName();
             parameterTypes[i] = method.getParameterTypes();
+            plainArgs[i] = new PlainClass[parameterTypes[i].length];
             if (parameterTypes[i].length > 64) {
                 throw Context.reportRuntimeError(
                         "JavaAdapter can not subclass methods with more than 64 arguments.");
@@ -121,6 +130,25 @@ final class FactoryAdapter {
         return instance.self(factory.newInstance(type, ctor.asConstructor(), args, instance));
     }
 
+    /** Converts an argument to a script value; plain has the class of the last one at the index. */
+    private static Object wrapObject(
+            Context cx, VarScope scope, Object value, PlainClass[] plain, int index) {
+        if (value instanceof Scriptable) {
+            return value;
+        }
+        WrapFactory factory = cx.getWrapFactory();
+        PlainClass last = plain[index];
+        if (last != null && last.cl == value.getClass() && last.factory == factory) {
+            return last.wrap(scope, value);
+        }
+        Object wrapped = factory.wrap(cx, scope, value, TypeInfo.NONE);
+        if (PlainClass.isPlain(wrapped, value)) {
+            plain[index] =
+                    new PlainClass(factory, (NativeJavaObject) wrapped, TypeInfo.NONE);
+        }
+        return wrapped;
+    }
+
     /** Converts arguments as generated adapters do: numbers to Double and chars to String. */
     static Object wrapArg(Object arg, Class<?> type) {
         if (!type.isPrimitive() || type == Boolean.TYPE) return arg;
@@ -165,20 +193,40 @@ final class FactoryAdapter {
             return self;
         }
 
+        private Function function(String name) {
+            if (delegee instanceof ScriptableObject) {
+                Object value = ((ScriptableObject) delegee).getPlainProperty(null, name);
+                if (value instanceof JSFunction) {
+                    return (JSFunction) value;
+                }
+            }
+            return JavaAdapter.getFunction(delegee, name);
+        }
+
         @Override
         public Object invoke(Object adapter, int index, Object[] args) {
             Method method = overrides[index];
             Class<?>[] types = parameterTypes[index];
-            for (int i = 0; i < args.length; i++) {
-                args[i] = wrapArg(args[i], types[i]);
+            Context cx = Context.getCurrentContext();
+            Function function = function(names[index]);
+            long wrapped = wrappedArgs[index];
+            if (function != null && cx != null) {
+                wrapped = 0;
+                VarScope scope = function.getDeclarationScope();
+                for (int i = 0; i < args.length; i++) {
+                    if (types[i].isPrimitive()) {
+                        args[i] = wrapArg(args[i], types[i]);
+                    } else if (args[i] != null) {
+                        args[i] = wrapObject(cx, scope, args[i], plainArgs[index], i);
+                    }
+                }
+            } else {
+                for (int i = 0; i < args.length; i++) {
+                    args[i] = wrapArg(args[i], types[i]);
+                }
             }
             Object result =
-                    JavaAdapter.callMethod(
-                            contextFactory,
-                            self(adapter),
-                            JavaAdapter.getFunction(delegee, method.getName()),
-                            args,
-                            wrappedArgs[index]);
+                    JavaAdapter.callMethod(contextFactory, self(adapter), function, args, wrapped);
             return convertResult(result, method.getReturnType());
         }
     }
@@ -189,6 +237,18 @@ final class FactoryAdapter {
 
         Wrapper(VarScope scope, Object adapter) {
             super(scope, adapter, TypeInfo.NONE, true);
+        }
+
+        @Override
+        JavaMember resolve(String name, boolean call) {
+            ExecutableBox[] overloads = supers.get(name);
+            if (overloads == null) {
+                return members.resolve(name, false, call);
+            }
+            // each object has its own functions, but a call doesn't need them
+            return call
+                    ? new JavaMember.Function(new SuperMethod(parent, overloads, name))
+                    : null;
         }
 
         @Override
@@ -219,6 +279,11 @@ final class FactoryAdapter {
     final class SuperMethod extends NativeJavaMethod {
         SuperMethod(VarScope scope, ExecutableBox[] methods, String name) {
             super(scope, methods, name);
+        }
+
+        @Override
+        boolean isSuper() {
+            return true;
         }
 
         @Override

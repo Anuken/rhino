@@ -464,7 +464,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             }
         }
 
-        aSlot.value = Undefined.instance;
+        aSlot.store(Undefined.instance);
     }
 
     /**
@@ -535,7 +535,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         checkNotSealed(name, index);
         LazyLoadSlot lslot = getMap().compute(this, name, index, ScriptableObject::ensureLazySlot);
         lslot.setAttributes(attributes);
-        lslot.value = init;
+        lslot.store(init);
     }
 
     @Override
@@ -544,7 +544,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         checkNotSealed(key, index);
         LazyLoadSlot lslot = getMap().compute(this, key, index, ScriptableObject::ensureLazySlot);
         lslot.setAttributes(attributes);
-        lslot.value = init;
+        lslot.store(init);
     }
 
     /**
@@ -593,6 +593,57 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         return prototypeObject;
     }
 
+    /**
+     * Returns whether the slots and the prototype of this object are all that decides what its
+     * named properties are.
+     */
+    boolean hasPlainProperties() {
+        return false;
+    }
+
+    /**
+     * Returns a named property of this object or its prototypes like {@link TreeNode#eval} if that
+     * needs no code to run, or otherwise {@link Scriptable#NOT_FOUND}.
+     */
+    final Object getPlainProperty(TreeFrame f, String name) {
+        ScriptableObject object = this;
+        while (object.hasPlainProperties()) {
+            Slot<Scriptable> slot = object.getMap().query(name, 0);
+            if (slot != null) {
+                Object value = slot.read(f);
+                return slot.getClass() == StandardSlot.class
+                                || slot instanceof LazyLoadSlot
+                                        && !(value instanceof LazilyLoadedCtor)
+                        ? value
+                        : NOT_FOUND;
+            }
+            Scriptable prototype = object.prototypeObject;
+            if (!(prototype instanceof ScriptableObject)) {
+                break;
+            }
+            object = (ScriptableObject) prototype;
+        }
+        return NOT_FOUND;
+    }
+
+    /**
+     * Sets a property that this object already has to a result of {@link TreeNode#eval} if that
+     * needs no code to run, or otherwise returns false.
+     */
+    final boolean setPlainProperty(String name, Object value, double num) {
+        if (isSealed() || !hasPlainProperties()) {
+            return false;
+        }
+        Slot<Scriptable> slot = getMap().query(name, 0);
+        if (slot == null
+                || slot.getClass() != StandardSlot.class
+                || (slot.getAttributes() & READONLY) != 0) {
+            return false;
+        }
+        slot.store(value, num);
+        return true;
+    }
+
     @Override
     public Scriptable getAncestor() {
         return prototypeObject;
@@ -602,6 +653,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     @Override
     public void setPrototype(Scriptable m) {
         prototypeObject = m;
+        slotsChanged();
     }
 
     /** Returns the parent (enclosing) scope of the object. */
@@ -1817,7 +1869,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             if (info.setter != NOT_FOUND) {
                 fslot.setter = new AccessorSlot.FunctionSetter(info.setter);
             }
-            fslot.value = Undefined.instance;
+            fslot.store(Undefined.instance);
         } else if (slot instanceof BuiltInSlot bis) {
             if (info.value != NOT_FOUND) {
                 bis.setValueFromDescriptor(info.value, owner, owner, true);
@@ -1829,10 +1881,10 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             }
 
             if (info.value != NOT_FOUND) {
-                slot.value = info.value;
+                slot.store(info.value);
             } else if (existing == null) {
                 // Ensure we don't get a zombie value if we have switched a lot
-                slot.value = Undefined.instance;
+                slot.store(Undefined.instance);
             }
         }
 
@@ -2048,7 +2100,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
                         var currentValue =
                                 isBuiltIn
                                         ? ((BuiltInSlot<?>) current).getValue(null)
-                                        : current.value;
+                                        : current.stored();
                         if (!sameValue(info.value, currentValue))
                             throw ScriptRuntime.typeErrorById(
                                     "msg.change.value.with.writable.false", id);
@@ -2355,13 +2407,13 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             for (var slot : toInitialize) {
                 // Need to check the type again, because initializing one slot _could_ have
                 // initialized another one
-                Object value = slot.value;
+                Object value = slot.stored();
                 if (value instanceof LazilyLoadedCtor) {
                     LazilyLoadedCtor initializer = (LazilyLoadedCtor) value;
                     try {
                         initializer.init();
                     } finally {
-                        slot.value = initializer.getValue();
+                        slot.store(initializer.getValue());
                     }
                 }
             }
@@ -2369,7 +2421,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
 
             try (var map = startCompoundOp(false)) {
                 for (var slot : map) {
-                    Object value = slot.value;
+                    Object value = slot.stored();
                     if (value instanceof LazilyLoadedCtor) {
                         toInitialize.add(slot);
                     }
@@ -2963,7 +3015,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             if ((attr & READONLY) == 0)
                 throw Context.reportRuntimeErrorById("msg.var.redecl", name);
             if ((attr & UNINITIALIZED_CONST) != 0) {
-                slot.value = value;
+                slot.store(value);
                 // clear the bit on const initialization
                 if (constFlag != UNINITIALIZED_CONST)
                     slot.setAttributes(attr & ~UNINITIALIZED_CONST);

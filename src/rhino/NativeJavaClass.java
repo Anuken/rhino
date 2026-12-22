@@ -46,6 +46,13 @@ public class NativeJavaClass extends NativeJavaObject implements Function {
     }
 
     @Override
+    JavaMember resolve(String name, boolean call) {
+        return getClass() == NativeJavaClass.class && !"prototype".equals(name)
+                ? members.resolve(name, true, call)
+                : null;
+    }
+
+    @Override
     NativeJavaMethod getMaskedMethod(String name) {
         return members.getMaskedMethod(parent, name, true);
     }
@@ -224,7 +231,7 @@ public class NativeJavaClass extends NativeJavaObject implements Function {
         return false;
     }
 
-    private static Class<?> findNestedClass(Class<?> parentClass, String name) {
+    static Class<?> findNestedClass(Class<?> parentClass, String name) {
         String nestedClassName = parentClass.getName() + '$' + name;
         ClassLoader loader = parentClass.getClassLoader();
         if (loader == null) {

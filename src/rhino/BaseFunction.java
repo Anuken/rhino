@@ -275,13 +275,24 @@ public class BaseFunction extends ScriptableObject implements Function {
     BaseFunction(Context cx, VarScope scope, boolean withPrototype) {
         declarationScope = scope;
         if (cx != null && !cx.isStrictMode() && cx.getLanguageVersion() >= Context.VERSION_ES6) {
-            (withPrototype ? ES6_PROTOTYPE_MAP : ES6_MAP).installMap(this);
+            standardProperties = withPrototype ? ES6_PROTOTYPE_MAP : ES6_MAP;
+            if (cx.useThreadSafeObjects()) {
+                standardProperties.installMap(this);
+            } else {
+                // most functions are only called
+                createMapLater();
+            }
             setParentScope(scope);
             setPrototype(ScriptableObject.getFunctionPrototype(scope));
         } else {
             createProperties();
             ScriptRuntime.setFunctionProtoAndParent(this, cx, scope, false);
         }
+    }
+
+    @Override
+    SlotMap<Scriptable> initialMap() {
+        return standardProperties.buildMap(this);
     }
 
     protected void createProperties() {
@@ -847,7 +858,7 @@ public class BaseFunction extends ScriptableObject implements Function {
      * as most functions are never used as constructors.
      */
     protected void setupLazyDefaultPrototype() {
-        if (!has(PROTOTYPE_PROPERTY_NAME, this)) {
+        if (standardProperties != ES6_PROTOTYPE_MAP && !has(PROTOTYPE_PROPERTY_NAME, this)) {
             createPrototypeProperty();
         }
         lazyPrototype = true;
@@ -1026,6 +1037,8 @@ public class BaseFunction extends ScriptableObject implements Function {
     volatile InterfaceProxy interfaceProxy;
     // the default prototype is created when first read while prototypeProperty is null
     private boolean lazyPrototype;
+    // what the map starts with if it doesn't exist yet
+    private SlotMapDescriptor<BaseFunction> standardProperties;
     private Object argumentsObj = NOT_FOUND;
     private Object nameValue = null;
     // a value defined for "length" in place of the function's own length, if any

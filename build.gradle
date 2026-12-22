@@ -56,11 +56,15 @@ animalsniffer{
     sourceSets = [project.sourceSets.main]
     //lambdas and string concatenation are desugared on Android and supported by RoboVM
     ignore 'java.lang.invoke.LambdaMetafactory', 'java.lang.invoke.StringConcatFactory'
+    //excluded below, so its callers can't be checked
+    ignore 'rhino.UnsafeField'
 }
 
 tasks.named('animalsnifferMain'){
     //the invokedynamic linker is only loaded on desktop JVMs (see Codegen.INVOKEDYNAMIC)
     exclude 'rhino/optimizer/indy/**'
+    //only loaded on RoboVM
+    exclude 'rhino/UnsafeField*'
 }
 
 tasks.register('sourceJar', Jar){

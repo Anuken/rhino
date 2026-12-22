@@ -54,7 +54,7 @@ public class StandardSlot<T extends PropHolder<T>> extends Slot<T> {
 
     @Override
     public Object getValue(T start) {
-        return value;
+        return stored();
     }
 
     @Override
@@ -66,7 +66,7 @@ public class StandardSlot<T extends PropHolder<T>> extends Slot<T> {
             return true;
         }
         if (owner == start) {
-            this.value = value;
+            store(value);
             return true;
         }
         return false;

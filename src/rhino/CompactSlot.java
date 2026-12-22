@@ -63,11 +63,11 @@ public abstract class CompactSlot<
     }
 
     protected final Object getRawValue() {
-        return value;
+        return stored();
     }
 
     protected final void setRawValue(Object value) {
-        this.value = value;
+        store(value);
     }
 
     @Override

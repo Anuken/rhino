@@ -291,32 +291,24 @@ public abstract class AInterpreter<T extends ACallFrame<T, U>, U extends ACompil
     @Override
     public void captureStackInfo(RhinoException ex) {
         Context cx = Context.getCurrentContext();
-        if (cx == null || cx.lastInterpreterFrame == null) {
-            // No interpreter invocations
-            ex.interpreterStackInfo = null;
-        } else {
-            ex.interpreterStackInfo = cx.lastInterpreterFrame;
-            ex.interpreterLineData = cx.lastInterpreterFrame.getPcSourceLineStart();
-        }
+        ex.interpreterStack =
+                cx == null ? null : InterpreterStack.capture(cx.lastInterpreterFrame);
     }
 
     @Override
     public String getPatchedStack(RhinoException ex, String nativeStackTrace) {
-        String tag = "rhino.Interpreter.interpretLoop";
         StringBuilder sb = new StringBuilder(nativeStackTrace.length() + 1000);
         String lineSeparator = System.lineSeparator();
 
-        ACallFrame<?, ?> calleeFrame = null;
-        ACallFrame<?, ?> frame = ex.interpreterStackInfo;
         int offset = 0;
         // without a Java stack (see RhinoException.canSkipJavaStack), frames follow the first line
         boolean tagless = ex.getStackTrace().length == 0;
-        while (frame != null) {
-            ACallFrame<?, ?> callerFrame = frame;
+        for (InterpreterStack group = ex.interpreterStack; group != null; group = group.next) {
             int pos;
             if (tagless) {
                 pos = offset;
             } else {
+                String tag = group.javaMethod();
                 pos = nativeStackTrace.indexOf(tag, offset);
                 if (pos < 0) {
                     break;
@@ -334,28 +326,22 @@ public abstract class AInterpreter<T extends ACallFrame<T, U>, U extends ACompil
             sb.append(nativeStackTrace, offset, pos);
             offset = pos;
 
-            while (callerFrame != null) {
-                var idata = callerFrame.compilerData;
-                JSDescriptor<?> desc = callerFrame.fnOrScript.getDescriptor();
+            for (ScriptStackElement element : group.elements()) {
                 sb.append(lineSeparator);
                 sb.append("\tat script");
-                if (desc.getName() != null && desc.getName().length() != 0) {
+                if (element.functionName != null) {
                     sb.append('.');
-                    sb.append(desc.getName());
+                    sb.append(element.functionName);
                 }
                 sb.append('(');
-                sb.append(desc.getSourceName());
-                int pc = calleeFrame == null ? ex.interpreterLineData : calleeFrame.parentPC;
-                if (pc >= 0) {
+                sb.append(element.fileName);
+                if (element.lineNumber >= 0) {
                     // Include line info only if available
                     sb.append(':');
-                    sb.append(idata.getLineNumberFromPc(pc, pc));
+                    sb.append(element.lineNumber);
                 }
                 sb.append(')');
-                calleeFrame = callerFrame;
-                callerFrame = callerFrame.parentFrame;
             }
-            frame = calleeFrame.previousInterpreterFrame;
         }
         sb.append(nativeStackTrace.substring(offset));
 
@@ -379,46 +365,20 @@ public abstract class AInterpreter<T extends ACallFrame<T, U>, U extends ACompil
     }
 
     public ScriptStackElement[][] getScriptStackElements(RhinoException ex) {
-        if (ex.interpreterStackInfo == null) {
+        if (ex.interpreterStack == null) {
             return null;
         }
-
         List<ScriptStackElement[]> list = new ArrayList<>();
-
-        ACallFrame<?, ?> calleeFrame = null;
-        ACallFrame<?, ?> frame = ex.interpreterStackInfo;
-        while (frame != null) {
-            ACallFrame<?, ?> callerFrame = frame;
-            List<ScriptStackElement> group = new ArrayList<>();
-            while (callerFrame != null) {
-                var idata = callerFrame.compilerData;
-                JSDescriptor<?> desc = callerFrame.fnOrScript.getDescriptor();
-                String fileName = desc.getSourceName();
-                String functionName = null;
-                int lineNumber = -1;
-                int pc = calleeFrame == null ? ex.interpreterLineData : calleeFrame.parentPC;
-                if (pc >= 0) {
-                    lineNumber = idata.getLineNumberFromPc(pc, pc);
-                }
-                if (desc.getName() != null && desc.getName().length() != 0) {
-                    functionName = desc.getName();
-                }
-                calleeFrame = callerFrame;
-                callerFrame = callerFrame.parentFrame;
-                group.add(new ScriptStackElement(fileName, functionName, lineNumber));
-            }
-            list.add(group.toArray(new ScriptStackElement[0]));
-            frame = calleeFrame.previousInterpreterFrame;
+        for (InterpreterStack group = ex.interpreterStack; group != null; group = group.next) {
+            list.add(group.elements());
         }
         return list.toArray(new ScriptStackElement[list.size()][]);
     }
 
     @Override
     public final String getSourcePositionFromStack(Context cx, int[] linep) {
-        ACallFrame<?, ?> frame = cx.lastInterpreterFrame;
-        var data = frame.compilerData;
-        JSDescriptor<?> desc = frame.fnOrScript.getDescriptor();
-        linep[0] = data.getLineNumberFromPc(frame.pc, frame.getPcSourceLineStart());
-        return desc.getSourceName();
+        InterpreterFrame frame = cx.lastInterpreterFrame;
+        linep[0] = Math.max(frame.currentLine(), 0);
+        return frame.frameDescriptor().getSourceName();
     }
 }

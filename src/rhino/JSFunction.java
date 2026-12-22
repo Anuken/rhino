@@ -176,6 +176,11 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
     }
 
     @Override
+    boolean hasPlainProperties() {
+        return getClass() == JSFunction.class;
+    }
+
+    @Override
     public Object call(Context cx, Object nt, VarScope scope, Object thisObj, Object[] args) {
         if (!ScriptRuntime.hasTopCall(cx)) {
             return ScriptRuntime.doTopCall(this, cx, scope, thisObj, args, isStrict());
@@ -188,7 +193,7 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
         if (descriptor.hasLexicalThis()) {
             return lexicalThis;
         } else if (!descriptor.isStrict()) {
-            if (thisObj instanceof ScriptableObject) {
+            if (thisObj instanceof ScriptableObject || thisObj instanceof NativeJavaObject) {
                 // the common case, as a class check is cheaper than the interface check below
                 return thisObj;
             } else if (thisObj == null || Undefined.isUndefined(thisObj)) {

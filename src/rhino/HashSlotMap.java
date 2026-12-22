@@ -65,6 +65,7 @@ public class HashSlotMap<T extends PropHolder<T>> implements SlotMap<T> {
         if (slot == null) {
             slot = new StandardSlot<T>(key, index, attributes);
             map.put(name, slot);
+            owner.slotsChanged();
         }
         return slot;
     }
@@ -80,6 +81,9 @@ public class HashSlotMap<T extends PropHolder<T>> implements SlotMap<T> {
         Object name = makeKey(key, index);
         Slot<T> existing = map.get(name);
         S ret = c.compute(key, index, existing, compoundOp, owner);
+        if (ret != existing) {
+            owner.slotsChanged();
+        }
         if (ret != null) {
             map.put(name, ret);
         } else if (existing != null) {
@@ -92,6 +96,9 @@ public class HashSlotMap<T extends PropHolder<T>> implements SlotMap<T> {
     public void add(SlotMapOwner<T> owner, Slot<T> newSlot) {
         Object name = makeKey(newSlot);
         map.put(name, newSlot);
+        if (owner != null) {
+            owner.slotsChanged();
+        }
     }
 
     @Override

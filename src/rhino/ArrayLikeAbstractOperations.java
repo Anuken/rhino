@@ -112,8 +112,14 @@ public class ArrayLikeAbstractOperations {
                                 || operation == IterativeOperation.FIND_LAST_INDEX)
                         ? -1
                         : +1;
+        // code that can't see its array of arguments doesn't need another one for each call
+        TreeFunction tree =
+                f instanceof JSFunction ? ((JSFunction) f).getDescriptor().getTree() : null;
+        Object[] sharedArgs =
+                tree != null && !tree.collectsArguments
+                        ? new Object[Math.min(tree.paramCount, 3)]
+                        : null;
         for (long i = start; i != end; i += increment) {
-            Object[] innerArgs = new Object[3];
             Object elem = getRawElem((Scriptable) o, i);
             if (elem == NOT_FOUND) {
                 if (operation == IterativeOperation.FIND
@@ -125,16 +131,23 @@ public class ArrayLikeAbstractOperations {
                     continue;
                 }
             }
-            innerArgs[0] = elem;
-            innerArgs[1] = Long.valueOf(i);
-            innerArgs[2] = o;
+            Object[] innerArgs = sharedArgs == null ? new Object[3] : sharedArgs;
+            if (innerArgs.length > 0) {
+                innerArgs[0] = elem;
+            }
+            if (innerArgs.length > 1) {
+                innerArgs[1] = Long.valueOf(i);
+            }
+            if (innerArgs.length > 2) {
+                innerArgs[2] = o;
+            }
             Object result = f.call(cx, parent, thisArg, innerArgs);
             switch (operation) {
                 case EVERY:
                     if (!ScriptRuntime.toBoolean(result)) return Boolean.FALSE;
                     break;
                 case FILTER:
-                    if (ScriptRuntime.toBoolean(result)) defineElem(cx, array, j++, innerArgs[0]);
+                    if (ScriptRuntime.toBoolean(result)) defineElem(cx, array, j++, elem);
                     break;
                 case FOR_EACH:
                     break;

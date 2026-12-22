@@ -9,11 +9,39 @@ import rhino.ScriptableObject.DescriptorInfo;
  * various types of getter and setter methods.
  */
 public abstract class Slot<T extends PropHolder<T>> {
-    Object value;
+    // TreeNode.NUMBER if the value is a number, which isn't an object until something needs it
+    private Object value;
+    private double number;
     Slot<T> next; // next in hash table bucket
     Slot<T> orderedNext; // next in linked list
 
     Slot() {}
+
+    /** Returns the value in this slot, without calling getters. */
+    final Object stored() {
+        Object value = this.value;
+        return value == TreeNode.NUMBER ? ScriptRuntime.wrapNumber(number) : value;
+    }
+
+    /** Like {@link #stored}, but returns the value like {@link TreeNode#eval}. */
+    final Object read(TreeFrame f) {
+        Object value = this.value;
+        if (value == TreeNode.NUMBER && f != null) {
+            f.num = number;
+        }
+        return value;
+    }
+
+    /** Changes the value in this slot, without calling setters. */
+    final void store(Object value) {
+        this.value = value;
+    }
+
+    /** Stores a result of {@link TreeNode#eval}. */
+    final void store(Object value, double num) {
+        number = num;
+        this.value = value;
+    }
 
     abstract Slot<T> copySlot();
 
@@ -34,6 +62,7 @@ public abstract class Slot<T extends PropHolder<T>> {
 
     protected Slot(Slot<T> oldSlot) {
         value = oldSlot.value;
+        number = oldSlot.number;
         next = oldSlot.next;
         orderedNext = oldSlot.orderedNext;
     }
@@ -45,7 +74,7 @@ public abstract class Slot<T extends PropHolder<T>> {
     public abstract boolean setValue(Object value, T owner, T start, boolean isThrow);
 
     public Object getValue(T start) {
-        return value;
+        return stored();
     }
 
     abstract int getAttributes();
@@ -53,7 +82,7 @@ public abstract class Slot<T extends PropHolder<T>> {
     abstract void setAttributes(int value);
 
     DescriptorInfo getPropertyDescriptor(Context cx, T scope) {
-        return ScriptableObject.buildDataDescriptor(value, getAttributes());
+        return ScriptableObject.buildDataDescriptor(stored(), getAttributes());
     }
 
     protected abstract void throwNoSetterException(T start, Object newValue);

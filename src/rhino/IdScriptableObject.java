@@ -949,7 +949,7 @@ public abstract class IdScriptableObject extends ScriptableObject implements IdF
 
     private DescriptorInfo getBuiltInDataDescriptor(String name) {
         var slot = getBuiltInSlot(name);
-        return slot == null ? null : new DescriptorInfo(slot.value, slot.getAttributes(), true);
+        return slot == null ? null : new DescriptorInfo(slot.stored(), slot.getAttributes(), true);
     }
 
     private Slot<?> getBuiltInSlot(String name) {
@@ -959,7 +959,7 @@ public abstract class IdScriptableObject extends ScriptableObject implements IdF
             Object value = getInstanceIdValue(id);
             int attr = (info >>> 16);
             var slot = new StandardSlot(name, 0, attr);
-            slot.value = value;
+            slot.store(value);
             return slot;
         }
         if (prototypeValues != null) {
@@ -968,7 +968,7 @@ public abstract class IdScriptableObject extends ScriptableObject implements IdF
                 Object value = prototypeValues.get(id);
                 int attr = prototypeValues.getAttributes(id);
                 var slot = new StandardSlot(name, 0, attr);
-                slot.value = value;
+                slot.store(value);
                 return slot;
             }
         }
@@ -977,7 +977,7 @@ public abstract class IdScriptableObject extends ScriptableObject implements IdF
 
     private DescriptorInfo getBuiltInDataDescriptor(Symbol key) {
         var slot = getBuiltInSlot(key);
-        return slot == null ? null : new DescriptorInfo(slot.value, slot.getAttributes(), true);
+        return slot == null ? null : new DescriptorInfo(slot.stored(), slot.getAttributes(), true);
     }
 
     private StandardSlot getBuiltInSlot(Symbol key) {
@@ -987,7 +987,7 @@ public abstract class IdScriptableObject extends ScriptableObject implements IdF
                 Object value = prototypeValues.get(id);
                 int attr = prototypeValues.getAttributes(id);
                 var slot = new StandardSlot(key, 0, attr);
-                slot.value = value;
+                slot.store(value);
                 return slot;
             }
         }

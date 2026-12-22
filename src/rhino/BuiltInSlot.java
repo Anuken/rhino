@@ -167,7 +167,7 @@ public class BuiltInSlot<T extends ScriptableObject>
 
     BuiltInSlot(Descriptor<T> descriptor, int attr, T builtIn) {
         super(descriptor, attr);
-        this.value = builtIn;
+        store(builtIn);
     }
 
     BuiltInSlot(BuiltInSlot<T> slot) {
@@ -187,13 +187,13 @@ public class BuiltInSlot<T extends ScriptableObject>
     @SuppressWarnings("unchecked")
     public void setValueFromDescriptor(
             Object value, Scriptable owner, Scriptable start, boolean isThrow) {
-        descriptor.setter.apply(((T) this.value), value, owner, start, isThrow);
+        descriptor.setter.apply(((T) stored()), value, owner, start, isThrow);
     }
 
     @SuppressWarnings("unchecked")
     boolean applyNewDescriptor(
             Object id, DescriptorInfo info, boolean checkValid, Object key, int index) {
         return descriptor.propDescSetter.apply(
-                ((T) this.value), this, id, info, checkValid, key, index);
+                ((T) stored()), this, id, info, checkValid, key, index);
     }
 }

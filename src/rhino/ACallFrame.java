@@ -16,10 +16,11 @@ import java.util.Arrays;
  * interpreter's CallFrame and InterpreterV2's CallFrameV2 to be used interchangeably for stack
  * traces and debugging purposes.
  */
-public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompilerData<?, U>> {
+public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompilerData<?, U>>
+        extends InterpreterFrame {
     public final T parentFrame;
     public final short frameIndex;
-    public final ACallFrame<?, ?> previousInterpreterFrame;
+    public final InterpreterFrame previousInterpreterFrame;
     public final int parentPC;
     public boolean frozen;
 
@@ -62,7 +63,7 @@ public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompiler
             ScriptOrFn<?> fnOrScript,
             U code,
             T parentFrame,
-            ACallFrame<?, ?> previousInterpreterFrame) {
+            InterpreterFrame previousInterpreterFrame) {
         compilerData = code;
         descriptor = fnOrScript.getDescriptor();
         debuggerFrame = cx.debugger != null ? cx.debugger.getFrame(cx, descriptor) : null;
@@ -98,10 +99,7 @@ public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompiler
 
         this.parentFrame = parentFrame;
         if (parentFrame == null) {
-            this.parentPC =
-                    previousInterpreterFrame == null
-                            ? -1
-                            : previousInterpreterFrame.getPcSourceLineStart();
+            this.parentPC = -1;
         } else {
             this.parentPC = parentFrame.getPcSourceLineStart();
         }
@@ -122,14 +120,14 @@ public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompiler
         result = Undefined.instance;
     }
 
-    protected ACallFrame(T original, T parentFrame, ACallFrame<?, ?> previousInterpreterFrame) {
+    protected ACallFrame(T original, T parentFrame, InterpreterFrame previousInterpreterFrame) {
         this(original, parentFrame, previousInterpreterFrame, true, false);
     }
 
     protected ACallFrame(
             T original,
             T parentFrame,
-            ACallFrame<?, ?> previousInterpreterFrame,
+            InterpreterFrame previousInterpreterFrame,
             boolean copyStack,
             boolean keepFrozen) {
 
@@ -154,10 +152,7 @@ public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompiler
         this.previousInterpreterFrame = previousInterpreterFrame;
         if (parentFrame == null) {
             frameIndex = 0;
-            parentPC =
-                    previousInterpreterFrame == null
-                            ? -1
-                            : previousInterpreterFrame.getPcSourceLineStart();
+            parentPC = -1;
         } else {
             frameIndex = original.frameIndex;
             parentPC = parentFrame.parentPC;
@@ -208,8 +203,20 @@ public abstract class ACallFrame<T extends ACallFrame<T, U>, U extends ACompiler
         return -1;
     }
 
-    public ACallFrame<?, ?> getPreviousInterpreterFrame() {
-        return null;
+    @Override
+    JSDescriptor<?> frameDescriptor() {
+        return descriptor;
+    }
+
+    @Override
+    int currentLine() {
+        int lineStart = getPcSourceLineStart();
+        return lineStart < 0 ? -1 : compilerData.getLineNumberFromPc(lineStart, lineStart);
+    }
+
+    @Override
+    InterpreterFrame previousFrame() {
+        return previousInterpreterFrame;
     }
 
     public ScriptOrFn<?> getFnOrScript() {

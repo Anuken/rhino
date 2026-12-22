@@ -41,7 +41,7 @@ public class LambdaAccessorSlot extends StandardSlot<Scriptable> {
     @Override
     LambdaAccessorSlot copySlot() {
         var newSlot = new LambdaAccessorSlot(this);
-        newSlot.value = value;
+        newSlot.store(stored());
         newSlot.getter = getter;
         newSlot.setter = setter;
         newSlot.getterFunction = getterFunction;

@@ -211,6 +211,11 @@ public class NativeArray extends ScriptableObject implements List {
     }
 
     @Override
+    boolean hasPlainProperties() {
+        return getClass() == NativeArray.class;
+    }
+
+    @Override
     public String getClassName() {
         return "Array";
     }
@@ -235,6 +240,29 @@ public class NativeArray extends ScriptableObject implements List {
         }
         res.setPrototype(null); // unscopables don't have any prototype
         return new DescriptorInfo(res, DONTENUM | READONLY, true);
+    }
+
+    /** Returns an element if no code is needed to get it, or otherwise NOT_FOUND. */
+    Object getPlainElement(int index) {
+        Object[] dense = this.dense;
+        return denseOnly && dense != null && index >= 0 && index < dense.length
+                ? dense[index]
+                : NOT_FOUND;
+    }
+
+    /** Replaces an element if that is simple, or otherwise returns false. */
+    boolean setPlainElement(int index, Object value) {
+        Object[] dense = this.dense;
+        if (!denseOnly
+                || dense == null
+                || index < 0
+                || index >= dense.length
+                || index >= length
+                || isSealed()) {
+            return false;
+        }
+        dense[index] = value;
+        return true;
     }
 
     @Override

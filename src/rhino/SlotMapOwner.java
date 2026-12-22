@@ -32,6 +32,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
             synchronized (LOCK) {
                 SlotMap<T> current = owner.slotMap;
                 if (current == oldMap) {
+                    owner.slotsChanged();
                     owner.slotMap = newMap;
                 }
                 return current;
@@ -310,10 +311,18 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
     }
 
     /**
+     * Changes whenever slots are added to, removed from or replaced in an object that caches
+     * depend on, or it gets another prototype. See {@link #watch}.
+     */
+    static int bindingsVersion;
+
+    /**
      * This holds all the slots. It may or may not be thread-safe, and may expand itself to a
-     * different data structure depending on the size of the object.
+     * different data structure depending on the size of the object. It is null until something
+     * needs it if {@link #initialMap} creates it.
      */
     private SlotMap<T> slotMap;
+    private boolean watched;
 
     protected SlotMapOwner() {
         slotMap = createSlotMap(0);
@@ -364,7 +373,20 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
     }
 
     SlotMap<T> getMap() {
-        return slotMap;
+        SlotMap<T> map = slotMap;
+        if (map == null) {
+            map = slotMap = initialMap();
+        }
+        return map;
+    }
+
+    /** Makes {@link #initialMap} create the map once something needs it. */
+    final void createMapLater() {
+        slotMap = null;
+    }
+
+    SlotMap<T> initialMap() {
+        return createSlotMap(0);
     }
 
     /**
@@ -374,7 +396,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
     final void initProperty(Object key, Object value, int attributes) {
         Slot<T> slot = getMap().modify(this, key, 0, attributes);
         slot.setAttributes(attributes);
-        slot.value = value;
+        slot.store(value);
     }
 
     /** Sizes the slot map of an object without properties for the given number of properties. */
@@ -384,7 +406,28 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
         }
     }
 
+    static void bindingsChanged() {
+        bindingsVersion++;
+    }
+
+    /** Called by slot maps when their set of slots changes. */
+    final void slotsChanged() {
+        if (watched) {
+            bindingsVersion++;
+        }
+    }
+
+    /**
+     * Returns the slot of a property of this object itself or null, which is what it will be until
+     * {@link #bindingsVersion} changes.
+     */
+    final Slot<T> watch(String name) {
+        watched = true;
+        return getMap().query(name, 0);
+    }
+
     final void setMap(SlotMap<T> newMap) {
+        slotsChanged();
         slotMap = newMap;
     }
 
@@ -418,7 +461,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      * @return the {@link CompoundOperationMap} which can be used for the operation.
      */
     final CompoundOperationMap<T> startCompoundOp(boolean forWriting) {
-        return slotMap.startCompoundOp(this, forWriting);
+        return getMap().startCompoundOp(this, forWriting);
     }
 
     /**
@@ -466,7 +509,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
         if (slot == null) {
             return Scriptable.NOT_FOUND;
         }
-        return slot.getClass() == StandardSlot.class ? slot.value : slot.getValue(start);
+        return slot.getClass() == StandardSlot.class ? slot.stored() : slot.getValue(start);
     }
 
     /**
@@ -609,7 +652,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
         checkNotSealed(name, index);
         var lslot = getMap().compute(this, name, index, ScriptableObject::ensureLazySlot);
         lslot.setAttributes(attributes);
-        lslot.value = init;
+        lslot.store(init);
     }
 
     void addLazilyInitializedValue(
@@ -618,7 +661,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
         checkNotSealed(key, index);
         LazyLoadSlot lslot = getMap().compute(this, key, index, ScriptableObject::ensureLazySlot);
         lslot.setAttributes(attributes);
-        lslot.value = init;
+        lslot.store(init);
     }
 
     /**

@@ -41,8 +41,7 @@ public class JavaScriptException extends RhinoException {
         if (stackSource != null) {
             // the stack of the error's creation stands for the throw's, see stackSourceOf
             this.stackSource = stackSource;
-            interpreterStackInfo = stackSource.interpreterStackInfo;
-            interpreterLineData = stackSource.interpreterLineData;
+            interpreterStack = stackSource.interpreterStack;
         }
         recordErrorOrigin(sourceName, lineNumber, null, 0);
         this.value = value;

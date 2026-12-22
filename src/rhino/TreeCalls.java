@@ -1,0 +1,386 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+package rhino;
+
+/** Nodes of function calls and object creation. */
+final class TreeCalls {
+    private TreeCalls() {}
+
+    static Object[] arguments(TreeFrame f, TreeNode[] args) {
+        if (args.length == 0) {
+            return ScriptRuntime.emptyArgs;
+        }
+        Object[] values = new Object[args.length];
+        for (int i = 0; i < args.length; i++) {
+            values[i] = args[i].value(f);
+        }
+        return values;
+    }
+
+    /** Runs a function, returning a number in the frame of the caller. */
+    static Object invoke(
+            TreeFrame f,
+            TreeFunction code,
+            JSFunction function,
+            VarScope scope,
+            Object thisObj,
+            Object newTarget,
+            TreeNode[] args) {
+        TreeFrame callee;
+        Object[] array = null;
+        if (code.collectsArguments) {
+            array = arguments(f, args);
+            callee = f.takeCallee(code.frameSize);
+        } else {
+            callee = f.takeCallee(code.frameSize);
+            int params = code.paramCount;
+            for (int i = 0; i < args.length; i++) {
+                Object value = args[i].eval(f);
+                if (i < params) {
+                    if (value == TreeNode.NUMBER) {
+                        callee.nums[i] = f.num;
+                    }
+                    callee.vars[i] = value;
+                }
+            }
+        }
+        f.putCallee(callee);
+        Object result = code.invoke(callee, function, scope, thisObj, array, newTarget);
+        f.num = callee.num;
+        return result;
+    }
+
+    abstract static class Call extends TreeNode {
+        final TreeNode[] args;
+
+        Call(TreeNode[] args) {
+            this.args = args;
+        }
+
+        final Object call(TreeFrame f, Object target, Object thisObj) {
+            if (target instanceof JSFunction) {
+                JSFunction function = (JSFunction) target;
+                TreeFunction code = function.getDescriptor().getTree();
+                if (code != null && f.depth < f.cx.treeDepthLimit) {
+                    return invoke(
+                            f,
+                            code,
+                            function,
+                            function.getDeclarationScope(),
+                            function.getThisObj(thisObj),
+                            function.getLexicalNewTarget(),
+                            args);
+                }
+            }
+            Object[] values = arguments(f, args);
+            return ScriptRuntime.toCallable(target).call(f.cx, f.scope, thisObj, values);
+        }
+    }
+
+    static final class CallName extends Call {
+        private final String name;
+        private final boolean optional;
+        private NameLookup lookup;
+
+        CallName(String name, TreeNode[] args, boolean optional) {
+            super(args);
+            this.name = name;
+            this.optional = optional;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            NameLookup lookup = this.lookup;
+            if (lookup != null) {
+                Object target = lookup.read(f);
+                if (target instanceof Callable) {
+                    return call(f, target, Undefined.SCRIPTABLE_UNDEFINED);
+                }
+            }
+            this.lookup = NameLookup.find(f.cx, f.scope, name, lookup);
+            Object target = ScriptRuntime.getNameCallTarget(name, f.cx, f.scope, optional);
+            Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
+            if (optional && isNullish(target)) {
+                return UNDEFINED;
+            }
+            return call(f, target, thisObj);
+        }
+    }
+
+    static final class CallProperty extends Call {
+        private final TreeNode object;
+        private final String name;
+        private final boolean optional;
+        private final JavaSite site;
+        private final JavaMethod.Site javaCall = new JavaMethod.Site();
+
+        CallProperty(TreeNode object, String name, TreeNode[] args, boolean optional) {
+            super(args);
+            this.object = object;
+            this.name = name;
+            this.optional = optional;
+            site = new JavaSite(name, true);
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            Object value = evalJava(f);
+            return toEval(f, value);
+        }
+
+        @Override
+        boolean test(TreeFrame f) {
+            Object value = evalJava(f);
+            return value == TRUE || value != FALSE && isTrue(f, value);
+        }
+
+        @Override
+        Object evalJava(TreeFrame f) {
+            Object o = object.evalJava(f);
+            JavaMember member = site.find(f, o);
+            if (member instanceof JavaMember.Function) {
+                NativeJavaMethod method = ((JavaMember.Function) member).function;
+                return JavaMethod.call(f, method, args, javaCall);
+            }
+            if (o instanceof ScriptableObject) {
+                Object target = ((ScriptableObject) o).getPlainProperty(f, name);
+                if (target instanceof JSFunction) {
+                    int operation = ((JSFunction) target).getDescriptor().mathOperation;
+                    return operation != 0 && NativeMath.argumentCount(operation) == args.length
+                            ? callMath(f, operation)
+                            : call(f, target, o);
+                }
+            }
+            o = toValue(f, o);
+            if (member instanceof JavaMember.Absent) {
+                Object target = member.get(f);
+                if (target instanceof JSFunction) {
+                    return call(f, target, o);
+                }
+            }
+            Object target = ScriptRuntime.getPropCallTarget(o, name, f.cx, f.scope, optional);
+            Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
+            if (optional && isNullish(target)) {
+                return UNDEFINED;
+            }
+            return call(f, target, thisObj);
+        }
+
+        private Object callMath(TreeFrame f, int operation) {
+            Object x = args[0].eval(f);
+            double xNum = f.num;
+            Object y = args.length > 1 ? args[1].eval(f) : NUMBER;
+            double yNum = f.num;
+            if (!isNumber(x) || !isNumber(y)) {
+                xNum = ScriptRuntime.toNumber(box(x, xNum));
+                yNum = ScriptRuntime.toNumber(box(y, yNum));
+            } else {
+                xNum = number(x, xNum);
+                yNum = number(y, yNum);
+            }
+            f.num = NativeMath.apply(operation, xNum, yNum);
+            return NUMBER;
+        }
+    }
+
+    static final class CallElement extends Call {
+        private final TreeNode object, index;
+        private final boolean optional;
+
+        CallElement(TreeNode object, TreeNode index, TreeNode[] args, boolean optional) {
+            super(args);
+            this.object = object;
+            this.index = index;
+            this.optional = optional;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            Object o = object.value(f);
+            Object target =
+                    ScriptRuntime.getElemCallTarget(
+                            o, index.value(f), f.cx, f.scope, optional);
+            Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
+            if (optional && isNullish(target)) {
+                return UNDEFINED;
+            }
+            return call(f, target, thisObj);
+        }
+    }
+
+    static final class CallValue extends Call {
+        private final TreeNode function;
+        private final boolean optional;
+
+        CallValue(TreeNode function, TreeNode[] args, boolean optional) {
+            super(args);
+            this.function = function;
+            this.optional = optional;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            Object target =
+                    ScriptRuntime.getValueCallTarget(function.value(f), f.cx, optional);
+            Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
+            if (optional && isNullish(target)) {
+                return UNDEFINED;
+            }
+            return call(f, target, thisObj);
+        }
+    }
+
+    /** Looks up the function a call would run, leaving the object to call it on in the context. */
+    static final class CallTarget extends TreeNode {
+        private final TreeNode object, index;
+        private final String name;
+        private final boolean optional;
+
+        /** Looks up a property, a name if object is null, or uses the object if both keys are. */
+        CallTarget(TreeNode object, TreeNode index, String name, boolean optional) {
+            this.object = object;
+            this.index = index;
+            this.name = name;
+            this.optional = optional;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            if (object == null) {
+                return ScriptRuntime.getNameCallTarget(name, f.cx, f.scope, optional);
+            }
+            Object o = object.value(f);
+            if (name != null) {
+                return ScriptRuntime.getPropCallTarget(o, name, f.cx, f.scope, optional);
+            }
+            if (index != null) {
+                return ScriptRuntime.getElemCallTarget(
+                        o, index.value(f), f.cx, f.scope, optional);
+            }
+            return ScriptRuntime.getValueCallTarget(o, f.cx, optional);
+        }
+    }
+
+    /** A call that may be a direct eval, that calls a method of super, or that makes a reference. */
+    static final class SpecialCall extends TreeNode {
+        static final int EVAL = 0, SUPER = 1, REFERENCE = 2;
+
+        private final TreeNode target;
+        private final TreeNode[] args;
+        private final boolean optional;
+        private final int kind, callType, line;
+
+        SpecialCall(
+                TreeNode target,
+                TreeNode[] args,
+                boolean optional,
+                int kind,
+                int callType,
+                int line) {
+            this.target = target;
+            this.args = args;
+            this.optional = optional;
+            this.kind = kind;
+            this.callType = callType;
+            this.line = line;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            Object function = target.eval(f);
+            Object thisObj = ScriptRuntime.takeLookupThis(f.cx);
+            if (optional && isNullish(function)) {
+                return UNDEFINED;
+            }
+            Object[] values = arguments(f, args);
+            Callable callable = ScriptRuntime.toCallable(function);
+            if (kind == SUPER) {
+                return callable.call(f.cx, f.scope, f.thisObj, values);
+            }
+            if (kind == REFERENCE) {
+                return ScriptRuntime.callRef(callable, thisObj, values, f.cx);
+            }
+            return ScriptRuntime.callSpecial(
+                    f.cx,
+                    callable,
+                    thisObj,
+                    values,
+                    f.scope,
+                    f.thisObj,
+                    callType,
+                    f.frameDescriptor().getSourceName(),
+                    line,
+                    false);
+        }
+    }
+
+    static final class New extends TreeNode {
+        private final TreeNode constructor;
+        private final TreeNode[] args;
+        private final int callType;
+
+        New(TreeNode constructor, TreeNode[] args, int callType) {
+            this.constructor = constructor;
+            this.args = args;
+            this.callType = callType;
+        }
+
+        @Override
+        Object eval(TreeFrame f) {
+            Object target = constructor.value(f);
+            Context cx = f.cx;
+            if (callType != Node.NON_SPECIALCALL) {
+                return ScriptRuntime.newSpecial(cx, target, arguments(f, args), f.scope, callType);
+            }
+            if (target instanceof JSFunction) {
+                JSFunction function = (JSFunction) target;
+                TreeFunction code = function.getDescriptor().getTree();
+                if (code != null
+                        && function.getConstructor() == function.getCode()
+                        && f.depth < cx.treeDepthLimit
+                        && function.getHomeObject() == null) {
+                    // arguments come first, as they can replace the prototype
+                    return construct(f, code, function);
+                }
+            }
+            Object[] values = arguments(f, args);
+            if (!(target instanceof Constructable)) {
+                throw ScriptRuntime.notFunctionError(target);
+            }
+            return ((Constructable) target).construct(cx, f.scope, values);
+        }
+
+        private Object construct(TreeFrame f, TreeFunction code, JSFunction function) {
+            Object[] array = null;
+            TreeFrame callee;
+            if (code.collectsArguments) {
+                array = arguments(f, args);
+                callee = f.takeCallee(code.frameSize);
+            } else {
+                callee = f.takeCallee(code.frameSize);
+                for (int i = 0; i < args.length; i++) {
+                    Object value = args[i].eval(f);
+                    if (i < code.paramCount) {
+                        if (value == NUMBER) {
+                            callee.nums[i] = f.num;
+                        }
+                        callee.vars[i] = value;
+                    }
+                }
+            }
+            Scriptable object = function.createObject(f.cx, f.scope);
+            f.putCallee(callee);
+            Object result =
+                    code.invoke(
+                            callee,
+                            function,
+                            function.getDeclarationScope(),
+                            object,
+                            array,
+                            function);
+            return result instanceof Scriptable ? result : object;
+        }
+    }
+}
