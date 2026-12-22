@@ -137,33 +137,59 @@ abstract class JavaMember {
     /** A name that no member has, but that the prototype of the object may have. */
     static final class Absent extends JavaMember {
         private final String name;
+        private Position last = new Position(null, 0);
+
+        /** Where the property is in script objects with a layout. */
+        private static final class Position {
+            final ObjectLayout layout;
+            final int index;
+
+            Position(ObjectLayout layout, int index) {
+                this.layout = layout;
+                this.index = index;
+            }
+        }
 
         Absent(String name) {
             this.name = name;
         }
 
-        private Slot<Scriptable> find(NativeJavaObject object) {
+        /** Returns the properties of the script object of an adapter, or null. */
+        private static ObjectSlotMap map(NativeJavaObject object) {
             Scriptable prototype = object == null ? null : object.prototype;
-            if (prototype == null || prototype.getClass() != NativeObject.class) {
-                return null;
+            return prototype instanceof ScriptableObject
+                    ? ((ScriptableObject) prototype).objectMap
+                    : null;
+        }
+
+        private int find(ObjectLayout layout) {
+            int index = layout.indexOf(name);
+            if (index >= 0) {
+                last = new Position(layout, index);
             }
-            Slot<Scriptable> slot = ((NativeObject) prototype).getMap().query(name, 0);
-            return slot != null && slot.getClass() == StandardSlot.class ? slot : null;
+            return index;
         }
 
         @Override
         Object get(TreeFrame f) {
-            Slot<Scriptable> slot = find(f.javaWrapper);
-            return slot == null ? UNKNOWN : slot.read(f);
+            ObjectSlotMap map = map(f.javaWrapper);
+            if (map == null) {
+                return UNKNOWN;
+            }
+            Position last = this.last;
+            int index = last.layout == map.layout ? last.index : find(map.layout);
+            return index < 0 ? UNKNOWN : map.read(f, index);
         }
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            NativeJavaObject object = f.javaWrapper;
-            Slot<Scriptable> slot = find(object);
-            if (slot == null
-                    || slot.getAttributes() != ScriptableObject.EMPTY
-                    || ((NativeObject) object.prototype).isSealed()) {
+            ObjectSlotMap map = map(f.javaWrapper);
+            if (map == null || ((ScriptableObject) f.javaWrapper.prototype).isSealed()) {
+                return false;
+            }
+            Position last = this.last;
+            int index = last.layout == map.layout ? last.index : find(map.layout);
+            if (index < 0) {
                 return false;
             }
             if (value == TreeNode.JAVA) {
@@ -171,8 +197,7 @@ abstract class JavaMember {
             } else if (value == TreeNode.INTEGER) {
                 value = TreeNode.NUMBER;
             }
-            slot.store(value, num);
-            return true;
+            return map.write(index, value, num);
         }
     }
 }

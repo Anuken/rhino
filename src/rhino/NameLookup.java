@@ -66,21 +66,24 @@ final class NameLookup {
         if (layout == null) {
             return null;
         }
+        scope = skip(scope);
+        ScopeSlotMap map = scope instanceof ScopeObject ? ((ScopeObject) scope).scopeMap : null;
+        return map != null && map.layout == layout ? map : null;
+    }
+
+    /** Returns the scope that is this many hops out, or null if one of them has no layout. */
+    private VarScope skip(VarScope scope) {
         for (int i = hops; i > 0; i--) {
-            if (scope instanceof ScopeObject
-                    && ((ScopeObject) scope).getMap() instanceof ScopeSlotMap) {
-                scope = scope.getParentScope();
-            } else {
+            if (!(scope instanceof ScopeObject)) {
                 return null;
             }
-        }
-        if (scope instanceof ScopeObject) {
-            SlotMap<VarScope> map = ((ScopeObject) scope).getMap();
-            if (map instanceof ScopeSlotMap && ((ScopeSlotMap) map).layout == layout) {
-                return (ScopeSlotMap) map;
+            ScopeObject object = (ScopeObject) scope;
+            if (object.scopeMap == null) {
+                return null;
             }
+            scope = object.getParentScope();
         }
-        return null;
+        return scope;
     }
 
     int index() {
@@ -100,15 +103,7 @@ final class NameLookup {
                         != 0) {
             return null;
         }
-        for (int i = hops; i > 0; i--) {
-            if (scope instanceof ScopeObject
-                    && ((ScopeObject) scope).getMap() instanceof ScopeSlotMap) {
-                scope = scope.getParentScope();
-            } else {
-                return null;
-            }
-        }
-        return scope == outer && slot.stored() != UniqueTag.UNINITIALIZED ? slot : null;
+        return skip(scope) == outer && slot.stored() != UniqueTag.UNINITIALIZED ? slot : null;
     }
 
     /** Returns the value of the name like {@link TreeNode#eval}, or NOT_FOUND if unknown. */
@@ -122,26 +117,16 @@ final class NameLookup {
     }
 
     private Object search(TreeFrame f) {
-        VarScope scope = f.scope;
-        for (int i = hops; i > 0; i--) {
-            if (scope instanceof ScopeObject
-                    && ((ScopeObject) scope).getMap() instanceof ScopeSlotMap) {
-                scope = scope.getParentScope();
-            } else {
-                return NOT_FOUND;
-            }
-        }
+        VarScope scope = skip(f.scope);
         Object value;
         if (layout != null) {
-            if (!(scope instanceof ScopeObject)) {
+            ScopeSlotMap map =
+                    scope instanceof ScopeObject ? ((ScopeObject) scope).scopeMap : null;
+            if (map == null || map.layout != layout) {
                 return NOT_FOUND;
             }
-            SlotMap<VarScope> map = ((ScopeObject) scope).getMap();
-            if (!(map instanceof ScopeSlotMap) || ((ScopeSlotMap) map).layout != layout) {
-                return NOT_FOUND;
-            }
-            value = ((ScopeSlotMap) map).read(f, index);
-        } else if (scope == outer && version == SlotMapOwner.bindingsVersion) {
+            value = map.read(f, index);
+        } else if (scope != null && scope == outer && version == SlotMapOwner.bindingsVersion) {
             value = slot != null ? slot.read(f) : constant;
         } else {
             return NOT_FOUND;
@@ -164,9 +149,8 @@ final class NameLookup {
             misses = MAX_MISSES;
         }
         int hops = 0;
-        while (scope instanceof ScopeObject
-                && ((ScopeObject) scope).getMap() instanceof ScopeSlotMap) {
-            ScopeSlotMap map = (ScopeSlotMap) ((ScopeObject) scope).getMap();
+        while (scope instanceof ScopeObject && ((ScopeObject) scope).scopeMap != null) {
+            ScopeSlotMap map = ((ScopeObject) scope).scopeMap;
             int index = map.layout.indexOf(name);
             if (index >= 0 && map.has(name)) {
                 return new NameLookup(hops, map.layout, index, null, null, null, null, misses);

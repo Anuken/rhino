@@ -238,6 +238,17 @@ public class JavaSiteTest {
     }
 
     @Test
+    public void variables() {
+        check(
+                repeat("true,true,2,object,NaN,1,true"),
+                "var a = x.self(), b = a, n = x.self(); const c = b.self(); let s = new Set([a, b, c]);"
+                        + "s.add(c.self()); s.add(y); var type = typeof c; n++;"
+                        + "function pass(p, q) { p = p.self(); q = [p, q]; return q[0] === a && p.i == x.i }"
+                        + "return [a === b, c == x, s.size, type, n, [a].indexOf(c) + 1,"
+                        + "pass(c, x.self())].join()");
+    }
+
+    @Test
     public void severalClasses() {
         check(
                 "1,true|other,false|0.5,false|,false",

@@ -101,11 +101,21 @@ class JavaField extends JavaMember {
         if (valueClass == cl) {
             return cl == Class.class || cl == UniqueTag.class ? null : value;
         }
-        if (valueClass == NativeJavaObject.class && cl != String.class) {
-            Object object = ((NativeJavaObject) value).javaObject;
+        if (cl != String.class) {
+            Object object = unwrap(value);
             return cl.isInstance(object) ? object : null;
         }
         return null;
+    }
+
+    /** Returns the object of a wrapper, or null for anything else and for wrappers of classes. */
+    static Object unwrap(Object value) {
+        if (value.getClass() == NativeJavaObject.class) {
+            return ((NativeJavaObject) value).javaObject;
+        }
+        return value instanceof NativeJavaObject && !(value instanceof NativeJavaClass)
+                ? ((NativeJavaObject) value).unwrap()
+                : null;
     }
 
     /** Returns whether this can be set, which adapters don't do for static fields. */

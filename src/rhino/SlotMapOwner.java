@@ -430,7 +430,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
         return getMap().query(key, 0);
     }
 
-    final void setMap(SlotMap<T> newMap) {
+    void setMap(SlotMap<T> newMap) {
         slotsChanged();
         slotMap = newMap;
         objectMap = null;

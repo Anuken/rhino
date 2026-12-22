@@ -11,6 +11,9 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
     /** The top level scope, or null if scopes of other classes are in between. */
     final TopLevel topLevel;
 
+    /** The slot map if it's a {@link ScopeSlotMap}, or null. */
+    ScopeSlotMap scopeMap;
+
     public ScopeObject(VarScope parentScope) {
         this.parentScope = parentScope;
         topLevel =
@@ -20,7 +23,13 @@ public class ScopeObject extends SlotMapOwner<VarScope> implements VarScope {
     }
 
     @Override
-    public VarScope getParentScope() {
+    void setMap(SlotMap<VarScope> newMap) {
+        super.setMap(newMap);
+        scopeMap = newMap instanceof ScopeSlotMap ? (ScopeSlotMap) newMap : null;
+    }
+
+    @Override
+    public final VarScope getParentScope() {
         return parentScope;
     }
 

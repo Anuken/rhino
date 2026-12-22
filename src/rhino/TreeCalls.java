@@ -40,7 +40,13 @@ final class TreeCalls {
             int params = code.paramCount;
             for (int i = 0; i < args.length; i++) {
                 Object value = args[i].evalJava(f);
-                if (i < params) {
+                if (i >= params) {
+                    continue;
+                }
+                if (value == TreeNode.NUMBER) {
+                    callee.nums[i] = f.num;
+                    callee.vars[i] = value;
+                } else {
                     setParameter(callee, i, f, value);
                 }
             }
@@ -53,14 +59,14 @@ final class TreeCalls {
 
     /** Passes the last result of {@link TreeNode#evalJava} of a frame to a call it makes. */
     private static void setParameter(TreeFrame callee, int index, TreeFrame f, Object value) {
-        if (value == TreeNode.NUMBER || value == TreeNode.INTEGER) {
-            callee.nums[index] = f.num;
-            value = TreeNode.NUMBER;
-        } else if (value == TreeNode.JAVA) {
+        if (value == TreeNode.JAVA) {
             callee.setJavaVar(index, f.java, f.javaClass);
-            return;
+        } else if (value == TreeNode.NUMBER || value == TreeNode.INTEGER) {
+            callee.nums[index] = f.num;
+            callee.vars[index] = TreeNode.NUMBER;
+        } else {
+            callee.vars[index] = value;
         }
-        callee.vars[index] = value;
     }
 
     /** Runs a function with an array of arguments. */

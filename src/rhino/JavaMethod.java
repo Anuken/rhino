@@ -48,7 +48,7 @@ final class JavaMethod extends JavaMember {
             STRING_CLASS = String.class,
             FUNCTION_CLASS = JSFunction.class,
             BOOLEAN_CLASS = Boolean.class,
-            WRAPPER_CLASS = NativeJavaObject.class;
+            OBJECT_CLASS = Object.class;
 
     private final ExecutableBox method;
     private final TypeInfo[] types;
@@ -368,19 +368,19 @@ final class JavaMethod extends JavaMember {
                 value = f.java;
                 type = value.getClass();
                 raw = 1;
-            } else if (type == WRAPPER_CLASS) {
-                Object object = ((NativeJavaObject) value).javaObject;
-                if (object != null) {
-                    value = object;
-                    type = object.getClass();
-                    raw = 1;
-                }
             } else if (type == DOUBLE_CLASS || type == INTEGER_CLASS) {
                 raw = ((Number) value).doubleValue();
                 value = NUMBER;
                 type = DOUBLE_CLASS;
-            } else if (type != STRING_CLASS && expected != null && value instanceof Wrapper) {
-                matches = false;
+            } else if (type != STRING_CLASS) {
+                Object object = JavaField.unwrap(value);
+                if (object != null) {
+                    value = object;
+                    type = object.getClass();
+                    raw = 1;
+                } else if (expected != null && value instanceof Wrapper) {
+                    matches = false;
+                }
             }
             if (value == NUMBER || raw == 0 && type != STRING_CLASS || kind != OBJECT) {
                 converted = false;
@@ -592,6 +592,10 @@ final class JavaMethod extends JavaMember {
         TypeInfo type = types[i];
         // only overloads are checked when they are selected
         for (int j = i; j < types.length; j++) {
+            if (classes[j] == OBJECT_CLASS) {
+                // fits everything
+                continue;
+            }
             Object argument = f.registerValues[start + j];
             argument = TreeNode.box(argument, f.registerNums[start + j]);
             if (NativeJavaObject.getConversionWeight(argument, types[j])
@@ -688,36 +692,23 @@ final class JavaMethod extends JavaMember {
 
     /** Calls the method with the arguments in registers. */
     private Object callRegisters(TreeFrame f, Object target, int start, boolean virtual) {
-        Object[] objects = f.registerValues;
-        double[] doubles = f.registerNums;
-        long[] longs = f.registerLongs;
-        int[] args;
-        if (isStatic) {
-            args = REGISTERS[start];
-        } else {
-            objects[start - 1] = target;
-            args = REGISTERS[start - 1];
-        }
-        Object result = invokeGuarded(f, virtual, args, longs, doubles, objects);
+        int first = start;
         if (!isStatic) {
-            objects[start - 1] = null;
+            first--;
+            f.registerValues[first] = target;
         }
-        for (int i = start + objectEnd - 1; i >= start; i--) {
+        Object result = invokeGuarded(f, virtual, first);
+        Object[] objects = f.registerValues;
+        for (int i = start + objectEnd - 1; i >= first; i--) {
             objects[i] = null;
         }
         return returnKind == OBJECT && result != null ? toScript(f, result, returnType) : result;
     }
 
     // On iOS, a method with a try block keeps all its variables in memory.
-    private Object invokeGuarded(
-            TreeFrame f,
-            boolean virtual,
-            int[] args,
-            long[] longs,
-            double[] doubles,
-            Object[] objects) {
+    private Object invokeGuarded(TreeFrame f, boolean virtual, int first) {
         try {
-            return invoke(f, virtual, args, longs, doubles, objects);
+            return invoke(f, virtual, first);
         } catch (ContinuationPending e) {
             throw e;
         } catch (Throwable e) {
@@ -725,14 +716,13 @@ final class JavaMethod extends JavaMember {
         }
     }
 
-    private Object invoke(
-            TreeFrame f,
-            boolean virtual,
-            int[] args,
-            long[] longs,
-            double[] doubles,
-            Object[] objects) {
+    /** Calls the method with successive registers. */
+    private Object invoke(TreeFrame f, boolean virtual, int first) {
         int kind = returnKind;
+        int[] args = REGISTERS[first];
+        long[] longs = f.registerLongs;
+        double[] doubles = f.registerNums;
+        Object[] objects = f.registerValues;
         if (kind == FLOAT || kind == DOUBLE) {
             f.num = caller.callDouble(handle, virtual, args, longs, doubles, objects);
             return NUMBER;
