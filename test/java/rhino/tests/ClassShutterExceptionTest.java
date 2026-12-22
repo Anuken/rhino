@@ -5,8 +5,10 @@
 /** */
 package rhino.tests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.lang.reflect.Member;
 import org.junit.jupiter.api.Test;
 import rhino.ClassShutter;
 import rhino.Context;
@@ -28,7 +30,38 @@ public class ClassShutterExceptionTest {
         }
     }
 
-    public void helper(String source) {
+    /** Hides the members whose names start with "hidden". */
+    static class MemberShutter implements ClassShutter {
+        @Override
+        public boolean visibleToScripts(String name) {
+            return true;
+        }
+
+        @Override
+        public boolean visibleToScripts(Member member) {
+            return !member.getName().startsWith("hidden");
+        }
+    }
+
+    public static class Members {
+        public int shown = 1;
+        public int hiddenField = 2;
+        public static int hiddenStatic = 3;
+
+        public String shownMethod() {
+            return "shown";
+        }
+
+        public String hiddenMethod() {
+            return "hidden";
+        }
+    }
+
+    public Object helper(String source) {
+        return helper(source, new OpaqueShutter());
+    }
+
+    public Object helper(String source, ClassShutter shutter) {
         try (Context cx = Context.enter()) {
             Context.ClassShutterSetter setter = cx.getClassShutterSetter();
             try {
@@ -38,8 +71,8 @@ public class ClassShutterExceptionTest {
                 } else {
                     classShutterSetter = setter;
                 }
-                setter.setClassShutter(new OpaqueShutter());
-                cx.evaluateString(globalScope, source, "test source", 1);
+                setter.setClassShutter(shutter);
+                return Context.toString(cx.evaluateString(globalScope, source, "test source", 1));
             } finally {
                 setter.setClassShutter(null);
             }
@@ -55,6 +88,17 @@ public class ClassShutterExceptionTest {
             // OpaqueShutter should prevent access to java.lang...
             return;
         }
+    }
+
+    @Test
+    public void hiddenMembers() {
+        assertEquals(
+                "1,undefined,undefined,shown,hidden",
+                helper(
+                        "var t = Packages.rhino.tests.ClassShutterExceptionTest.Members, m = new t();"
+                                + "var s; try { s = t.hiddenStatic } catch (e) { s = 'hidden' }"
+                                + "[m.shown, typeof m.hiddenField, typeof m.hiddenMethod, m.shownMethod(), s].join()",
+                        new MemberShutter()));
     }
 
     @Test

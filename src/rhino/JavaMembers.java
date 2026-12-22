@@ -519,6 +519,13 @@ class JavaMembers {
             accessibleFields = new ArrayList<>();
         }
 
+        ClassShutter shutter = cx.getClassShutter();
+        if (shutter != null) {
+            accessibleMethods.removeIf(method -> !shutter.visibleToScripts(method));
+            accessibleFields = new ArrayList<>(accessibleFields);
+            accessibleFields.removeIf(field -> !shutter.visibleToScripts(field));
+        }
+
         // We reflect methods first, because we want overloaded field/method
         // names to be allocated to the NativeJavaMethod before the field
         // gets in the way.
@@ -537,6 +544,7 @@ class JavaMembers {
         var ctorMembers = new ArrayList<ExecutableBox>();
         try {
             for (Constructor<?> constructor : getAccessibleConstructors(includePrivate)) {
+                if (shutter != null && !shutter.visibleToScripts(constructor)) continue;
                 try {
                     ctorMembers.add(new ExecutableBox(constructor, typeFactory));
                 } catch (LinkageError | TypeNotPresentException | MalformedParameterizedTypeException e) {

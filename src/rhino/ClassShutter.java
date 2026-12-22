@@ -8,6 +8,8 @@
 
 package rhino;
 
+import java.lang.reflect.Member;
+
 /**
  * Embeddings that wish to filter Java classes that are visible to scripts through the LiveConnect,
  * should implement this interface.
@@ -45,4 +47,16 @@ public interface ClassShutter {
      * @return whether or not to reveal this class to scripts
      */
     public boolean visibleToScripts(String fullClassName);
+
+    /**
+     * Return true iff a method, field or constructor of a class that scripts can see should be
+     * exposed to them. Rhino only lists members that this accepts when it reflects a class, and
+     * caches the result, so it must not change.
+     *
+     * @param member the member, whose declaring class may be a superclass of the reflected one
+     * @return whether or not to reveal this member to scripts
+     */
+    default boolean visibleToScripts(Member member) {
+        return true;
+    }
 }

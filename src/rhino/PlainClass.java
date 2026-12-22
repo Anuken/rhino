@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 package rhino;
 
+import java.lang.reflect.Member;
 import rhino.lc.type.TypeInfo;
 
 /**
@@ -69,6 +70,8 @@ final class PlainClass {
                 && object.prototype == null
                 && !object.isAdapter
                 && !(value instanceof Class)
+                // the wrap factory may check each member, like each class
+                && !(value instanceof Member)
                 && !(value instanceof CharSequence)
                 && !(value instanceof Number)
                 && !(value instanceof Boolean)
