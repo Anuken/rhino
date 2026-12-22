@@ -2941,33 +2941,16 @@ class BodyCodegen {
         cfw.addAStore(argsLocal);
 
         if (node.getIntProp(Node.SUPER_PROPERTY_ACCESS, 0) == 1) {
-            // Extract the function but ignore the "this" that comes back
-            // in favor of the one that we've been saving up for.
+            // Ignore the "this" that comes back in favor of the one that we've been saving up for.
             cfw.add(ByteCode.POP);
-            addToCallableOnTop();
             cfw.addALoad(thisObjLocal);
-        } else {
-            addToCallable();
         }
 
-        // stack: ... functionObj thisObj
-        cfw.addALoad(contextLocal);
-        cfw.add(ByteCode.SWAP);
-        // stack: ... functionObj cx thisObj
-        cfw.addALoad(variableObjectLocal);
-        cfw.add(ByteCode.SWAP);
-        // stack: ... functionObj cx scope thisObj
+        // stack: ... target thisObj
         cfw.addALoad(argsLocal);
-
-        cfw.addInvoke(
-                ByteCode.INVOKEINTERFACE,
-                "rhino/Callable",
-                "call",
-                "(Lrhino/Context;"
-                        + "Lrhino/VarScope;"
-                        + "Ljava/lang/Object;"
-                        + "[Ljava/lang/Object;"
-                        + ")Ljava/lang/Object;");
+        cfw.addALoad(contextLocal);
+        cfw.addALoad(variableObjectLocal);
+        addDynamicInvoke("CALL:ANY", Signatures.CALL_ANY);
 
         if (afterLabel != null) {
             cfw.markLabel(afterLabel);
@@ -2993,13 +2976,7 @@ class BodyCodegen {
         cfw.addALoad(variableObjectLocal);
         // stack: ... functionObj cx scope
         generateCallArgArray(node, firstArgChild, false);
-        addScriptRuntimeInvoke(
-                "newObject",
-                "(Ljava/lang/Object;"
-                        + "Lrhino/Context;"
-                        + "Lrhino/VarScope;"
-                        + "[Ljava/lang/Object;"
-                        + ")Lrhino/Scriptable;");
+        addDynamicInvoke("CALL:NEW", Signatures.CALL_NEW);
     }
 
     private void visitOptimizedCall(Node node, OptFunctionNode target, int type, Node child) {
@@ -3352,12 +3329,8 @@ class BodyCodegen {
     /** Turns the call target below the this object on the stack into its function. */
     private void addToCallable() {
         cfw.add(ByteCode.SWAP);
-        addToCallableOnTop();
-        cfw.add(ByteCode.SWAP);
-    }
-
-    private void addToCallableOnTop() {
         addScriptRuntimeInvoke("toCallable", "(Ljava/lang/Object;)Lrhino/Callable;");
+        cfw.add(ByteCode.SWAP);
     }
 
     private void updateLineNumber(Node node) {
@@ -5101,13 +5074,19 @@ class BodyCodegen {
             return;
         }
         DynamicOp op = DynamicOp.forName(operation);
+        if (op.hasSite) {
+            codegen.pushSite(cfw);
+        }
         if (op.named) {
             cfw.addPush(DynamicOp.operandOf(operation));
         } else if (op.intArg != DynamicOp.NO_INT_ARG) {
             cfw.addPush(op.intArg);
         }
         cfw.addInvoke(
-                ByteCode.INVOKESTATIC, op.ownerName(), op.method, op.methodSignature(signature));
+                ByteCode.INVOKESTATIC,
+                op.owner.getName().replace('.', '/'),
+                op.method,
+                op.methodSignature(signature));
     }
 
     private void addJumpedBooleanWrap(int trueLabel, int falseLabel) {

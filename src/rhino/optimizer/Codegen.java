@@ -471,6 +471,7 @@ public class Codegen implements Evaluator {
     private byte[][] generateCode(
             String rawSource, OptJSCode.BuilderEnv[] chunkEnvs, String[] chunkClassNames) {
         String sourceFile = scriptOrFnNodes[0].getSourceName();
+        siteCount = 0;
 
         int numChunks = chunkEnvs.length;
         ClassFileWriter[] cfws = new ClassFileWriter[numChunks];
@@ -986,9 +987,17 @@ public class Codegen implements Evaluator {
 
     private void emitConstantDudeInitializers(ClassFileWriter cfw) {
         int N = itsConstantListSize;
-        if (N == 0) return;
+        if (N == 0 && siteCount == 0) return;
 
         cfw.startMethod("<clinit>", "()V", (short) (ACC_STATIC | ACC_FINAL));
+
+        if (siteCount > 0) {
+            cfw.addField(
+                    SITES_NAME, SITES_TYPE, (short) (ACC_STATIC | ACC_PUBLIC | ACC_FINAL));
+            cfw.addPush(siteCount);
+            cfw.add(ByteCode.ANEWARRAY, "rhino/CodeSite");
+            cfw.add(ByteCode.PUTSTATIC, mainClassName, SITES_NAME, SITES_TYPE);
+        }
 
         double[] array = itsConstantList;
         for (int i = 0; i != N; ++i) {
@@ -1015,6 +1024,12 @@ public class Codegen implements Evaluator {
 
         cfw.add(ByteCode.RETURN);
         cfw.stopMethod(0);
+    }
+
+    /** Pushes the sites of this script and the index of a new one, see {@link CodeSite}. */
+    void pushSite(ClassFileWriter cfw) {
+        cfw.add(ByteCode.GETSTATIC, mainClassName, SITES_NAME, SITES_TYPE);
+        cfw.addPush(siteCount++);
     }
 
     void pushNumberAsObject(ClassFileWriter cfw, double num) {
@@ -1254,6 +1269,8 @@ public class Codegen implements Evaluator {
 
     static final String ID_FIELD_NAME = "_id";
 
+    private static final String SITES_NAME = "_sites", SITES_TYPE = "[Lrhino/CodeSite;";
+
     static final String DESCRIPTOR_CLASS_SIGNATURE = "Lrhino/JSDescriptor;";
     static final String DESCRIPTORS_FIELD_NAME = "_descriptors";
     static final String DESCRIPTORS_FIELD_SIGNATURE = "[" + DESCRIPTOR_CLASS_SIGNATURE;
@@ -1306,4 +1323,5 @@ public class Codegen implements Evaluator {
 
     private double[] itsConstantList;
     private int itsConstantListSize;
+    private int siteCount;
 }

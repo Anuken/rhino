@@ -6,6 +6,7 @@ import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
 import rhino.optimizer.DynamicOp;
 import rhino.BaseFunction;
+import rhino.CodeSite;
 import rhino.ConsString;
 import rhino.Context;
 import rhino.NativeArray;
@@ -53,17 +54,20 @@ final class Linker {
     static MethodHandle generic(DynamicOp op, String name, MethodType type)
             throws ReflectiveOperationException {
         int count = type.parameterCount();
+        if (op.hasSite) {
+            return LOOKUP.findVirtual(CodeSite.class, op.method, type).bindTo(new CodeSite(name));
+        }
         if (op.named) {
             MethodType full = type.appendParameterTypes(String.class);
-            MethodHandle mh = LOOKUP.findStatic(op.ownerClass(), op.method, full);
+            MethodHandle mh = LOOKUP.findStatic(op.owner, op.method, full);
             return MethodHandles.insertArguments(mh, count, name);
         }
         if (op.intArg != DynamicOp.NO_INT_ARG) {
             MethodType full = type.appendParameterTypes(int.class);
-            MethodHandle mh = LOOKUP.findStatic(op.ownerClass(), op.method, full);
+            MethodHandle mh = LOOKUP.findStatic(op.owner, op.method, full);
             return MethodHandles.insertArguments(mh, count, op.intArg);
         }
-        return LOOKUP.findStatic(op.ownerClass(), op.method, type);
+        return LOOKUP.findStatic(op.owner, op.method, type);
     }
 
     /** Returns a fast path for the given arguments, or null if there is none. */

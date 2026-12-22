@@ -2958,6 +2958,9 @@ public class Context implements Closeable {
     /** The bottom of the frames that run trees, which only calls from other code use. */
     TreeFrame baseTreeFrame;
 
+    /** Where {@link CodeSite} gets the results of operations from, never the frame of a call. */
+    final TreeFrame siteFrame = new TreeFrame(this, 0);
+
     /**
      * How many calls can be running as trees for another one to do so, see {@link TreeFunction}.
      * Others run as bytecode: past this depth to spare the Java stack, or all of them if they are

@@ -6085,7 +6085,9 @@ public class ScriptRuntime {
                         ? "null"
                         : Undefined.isUndefined(messageHelper)
                                 ? "undefined"
-                                : messageHelper.toString();
+                                : messageHelper instanceof Number
+                                        ? toString(messageHelper)
+                                        : messageHelper.toString();
         if (value == Scriptable.NOT_FOUND) {
             return typeErrorById("msg.function.not.found", msg);
         }

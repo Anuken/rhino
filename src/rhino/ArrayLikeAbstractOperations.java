@@ -287,6 +287,7 @@ public class ArrayLikeAbstractOperations {
         }
         Function f = (Function) callbackArg;
         TopLevel parent = ScriptableObject.getTopLevelScope(f.getDeclarationScope());
+        RepeatedCall call = new RepeatedCall(cx, f, parent);
         // hack to serve both reduce and reduceRight with the same loop
         boolean movingLeft = operation == ReduceOperation.REDUCE;
         Object value = args.length > 1 ? args[1] : NOT_FOUND;
@@ -300,8 +301,7 @@ public class ArrayLikeAbstractOperations {
                 // no initial value passed, use first element found as initial value
                 value = elem;
             } else {
-                Object[] innerArgs = {value, elem, index, o};
-                value = f.call(cx, parent, Undefined.SCRIPTABLE_UNDEFINED, innerArgs);
+                value = call.reduce(Undefined.SCRIPTABLE_UNDEFINED, value, elem, index, o);
             }
         }
         if (value == NOT_FOUND) {

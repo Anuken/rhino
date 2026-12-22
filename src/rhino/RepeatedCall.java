@@ -60,6 +60,26 @@ final class RepeatedCall {
         return call(f, thisObj);
     }
 
+    /** Calls the function with what it returned before and the next element. */
+    Object reduce(Object thisObj, Object value, Object element, long index, Object array) {
+        TreeFrame f = frame(value);
+        if (f == null) {
+            return function.call(
+                    cx, scope, thisObj, new Object[] {value, element, Long.valueOf(index), array});
+        }
+        if (f.code.paramCount > 1) {
+            f.vars[1] = element;
+            if (f.code.paramCount > 2) {
+                f.nums[2] = index;
+                f.vars[2] = TreeNode.NUMBER;
+                if (f.code.paramCount > 3) {
+                    f.vars[3] = array;
+                }
+            }
+        }
+        return call(f, thisObj);
+    }
+
     private TreeFrame frame(Object first) {
         if (caller == null) {
             return null;

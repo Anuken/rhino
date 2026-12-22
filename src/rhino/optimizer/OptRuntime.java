@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import rhino.Callable;
+import rhino.CodeSite;
 import rhino.Context;
 import rhino.ContextFactory;
 import rhino.ES6Generator;
@@ -118,16 +119,173 @@ public final class OptRuntime extends ScriptRuntime {
         return f.call(cx, scope, thisObj, ScriptRuntime.emptyArgs);
     }
 
+    // Operations of sites (see DynamicOp), which are created when they first run
+
+    public static Object propGet(
+            Object object,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propGet(object, cx, scope);
+    }
+
+    public static Object propGetNoWarn(
+            Object object,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propGetNoWarn(object, cx, scope);
+    }
+
+    public static Object propGetWithThis(
+            Object object,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propGetWithThis(object, cx, scope);
+    }
+
+    public static Object propGetWithThisOptional(
+            Object object,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propGetWithThisOptional(object, cx, scope);
+    }
+
+    public static Object propSet(
+            Object object,
+            Object value,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propSet(object, value, cx, scope);
+    }
+
+    public static Object propGetElement(
+            Object object,
+            Object element,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int site) {
+        return CodeSite.get(sites, site, null).propGetElement(object, element, cx, scope);
+    }
+
+    public static Object propGetIndex(
+            Object object,
+            double index,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int site) {
+        return CodeSite.get(sites, site, null).propGetIndex(object, index, cx, scope);
+    }
+
+    public static Object propSetElement(
+            Object object,
+            Object element,
+            Object value,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int site) {
+        return CodeSite.get(sites, site, null).propSetElement(object, element, value, cx, scope);
+    }
+
+    public static Object propSetIndex(
+            Object object,
+            double index,
+            Object value,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int site) {
+        return CodeSite.get(sites, site, null).propSetIndex(object, index, value, cx, scope);
+    }
+
+    public static Object nameGet(
+            VarScope scope,
+            Context cx,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).nameGet(scope, cx);
+    }
+
+    public static Object nameGetWithThis(
+            VarScope scope,
+            Context cx,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).nameGetWithThis(scope, cx);
+    }
+
+    public static Object nameGetWithThisOptional(
+            VarScope scope,
+            Context cx,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).nameGetWithThisOptional(scope, cx);
+    }
+
+    public static Object nameSet(
+            VarScope bound,
+            Object value,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).nameSet(bound, value, cx, scope);
+    }
+
+    public static Object nameSetStrict(
+            VarScope bound,
+            Object value,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).nameSetStrict(bound, value, cx, scope);
+    }
+
+    public static Object call(
+            Object target,
+            Object thisObj,
+            Object[] args,
+            Context cx,
+            VarScope scope,
+            CodeSite[] sites,
+            int index) {
+        return CodeSite.get(sites, index, null).call(target, thisObj, args, cx, scope);
+    }
+
+    public static Object create(
+            Object constructor,
+            Context cx,
+            VarScope scope,
+            Object[] args,
+            CodeSite[] sites,
+            int index) {
+        return CodeSite.get(sites, index, null).create(constructor, cx, scope, args);
+    }
+
     // Generic implementations of the named dynamic operations (see DynamicOp), which receive the
     // name last. They reorder arguments to match the ScriptRuntime methods.
-
-    public static Object propGet(Object obj, Context cx, VarScope scope, String name) {
-        return getObjectProp(obj, name, cx, scope);
-    }
-
-    public static Object propGetNoWarn(Object obj, Context cx, VarScope scope, String name) {
-        return getObjectPropNoWarn(obj, name, cx, scope);
-    }
 
     public static Object propGetSuper(
             Object superObj,
@@ -137,20 +295,6 @@ public final class OptRuntime extends ScriptRuntime {
             boolean noWarn,
             String name) {
         return getSuperProp(superObj, name, cx, scope, thisObj, noWarn);
-    }
-
-    public static Object propGetWithThis(Object obj, Context cx, VarScope scope, String name) {
-        return getPropCallTarget(obj, name, cx, scope, false);
-    }
-
-    public static Object propGetWithThisOptional(
-            Object obj, Context cx, VarScope scope, String name) {
-        return getPropCallTarget(obj, name, cx, scope, true);
-    }
-
-    public static Object propSet(
-            Object obj, Object value, Context cx, VarScope scope, String name) {
-        return setObjectProp(obj, name, value, cx, scope);
     }
 
     public static Object propSetSuper(
@@ -165,18 +309,6 @@ public final class OptRuntime extends ScriptRuntime {
 
     public static VarScope nameBind(VarScope scope, Context cx, String name) {
         return bind(cx, scope, name);
-    }
-
-    public static Object nameGet(VarScope scope, Context cx, String name) {
-        return name(cx, scope, name);
-    }
-
-    public static Object nameGetWithThis(VarScope scope, Context cx, String name) {
-        return getNameCallTarget(name, cx, scope, false);
-    }
-
-    public static Object nameGetWithThisOptional(VarScope scope, Context cx, String name) {
-        return getNameCallTarget(name, cx, scope, true);
     }
 
     public static Object add(Object val1, double val2, Context cx) {

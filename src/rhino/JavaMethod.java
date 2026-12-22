@@ -61,6 +61,7 @@ final class JavaMethod extends JavaMember {
     private final TypeInfo returnType;
     private final int returnKind;
     private final boolean isStatic, varArgs;
+    private final Class<?> targetClass;
 
     /** What the caller needs for this method, or 0 to use reflection. */
     private final long handle;
@@ -75,6 +76,7 @@ final class JavaMethod extends JavaMember {
         returnKind = kind(returnType.asClass());
         isStatic = method.isStatic();
         varArgs = method.isVarArgs();
+        targetClass = method.getDeclaringClass();
         kinds = new byte[types.length];
         classes = new Class<?>[types.length];
         lastClasses = new Class<?>[types.length];
@@ -164,6 +166,8 @@ final class JavaMethod extends JavaMember {
         private Likely likely;
         private int misses;
         private ResolvedOverload overload;
+        // only set by compiled code
+        private ExecutableBox[] methods;
         private TypeInfo mappedType;
         private Map<VariableTypeInfo, TypeInfo> mapping;
     }
@@ -456,6 +460,23 @@ final class JavaMethod extends JavaMember {
     }
 
     /** Like {@link ResolvedOverload#matches}, for arguments in registers. */
+    /** Returns the class of an argument in a {@link ResolvedOverload}, or null. */
+    private static Class<?> type(Object value) {
+        if (value == null) {
+            return null;
+        }
+        Class<?> type = value.getClass();
+        if (type == NativeJavaObject.class) {
+            Object object = ((NativeJavaObject) value).javaObject;
+            return object == null ? null : object.getClass();
+        } else if (value instanceof Wrapper) {
+            Object object = ((Wrapper) value).unwrap();
+            return object == null ? null : object.getClass();
+        }
+        // which overload fits is the same for all numbers
+        return type == Integer.class ? Double.class : type;
+    }
+
     private static boolean matches(TreeFrame f, int start, int count, ResolvedOverload overload) {
         Class<?>[] types = overload.types;
         if (types.length != count) {
@@ -466,20 +487,8 @@ final class JavaMethod extends JavaMember {
             Class<?> type;
             if (value == NUMBER) {
                 type = Double.class;
-            } else if (value == null) {
-                type = null;
             } else {
-                type = value.getClass();
-                if (type == NativeJavaObject.class) {
-                    Object object = ((NativeJavaObject) value).javaObject;
-                    type = object == null ? null : object.getClass();
-                } else if (value instanceof Wrapper) {
-                    Object object = ((Wrapper) value).unwrap();
-                    type = object == null ? null : object.getClass();
-                } else if (type == Integer.class) {
-                    // which overload fits is the same for all numbers
-                    type = Double.class;
-                }
+                type = type(value);
             }
             if (type != types[i] && (type != Double.class || types[i] != Integer.class)) {
                 return false;
@@ -555,7 +564,11 @@ final class JavaMethod extends JavaMember {
     }
 
     private RuntimeException unsuitableArguments(TreeFrame f, int start) {
-        String signature = NativeJavaMethod.scriptSignature(takeArguments(f, start, types.length));
+        return unsuitableArguments(takeArguments(f, start, types.length));
+    }
+
+    private RuntimeException unsuitableArguments(Object[] args) {
+        String signature = NativeJavaMethod.scriptSignature(args);
         String className = method.getDeclaringClass().getName();
         return method.isMethod()
                 ? Context.reportRuntimeErrorById(
@@ -791,5 +804,207 @@ final class JavaMethod extends JavaMember {
             default:
                 return result == null ? null : toScript(f, result, returnType);
         }
+    }
+
+    /**
+     * Calls a method for compiled code, returning a script value or NOT_FOUND if only the general
+     * code can do it. The frame is that of {@link CodeSite}.
+     */
+    static Object call(
+            TreeFrame f,
+            NativeJavaMethod function,
+            NativeJavaObject wrapper,
+            Object[] args,
+            Site site) {
+        ExecutableBox method = select(function, args, site);
+        if (method == null) {
+            return UNKNOWN;
+        }
+        JavaMethod java = of(method);
+        Object target = java.isStatic ? null : wrapper.javaObject;
+        if (java.types.length != args.length
+                || java.varArgs
+                || !java.isStatic && !java.targetClass.isInstance(target)) {
+            return UNKNOWN;
+        }
+        Map<VariableTypeInfo, TypeInfo> mapping =
+                java.generic ? mapping(f, wrapper.staticType, site) : null;
+        VarScope scope = f.scope;
+        Object[] values = java.convert(f, args, mapping);
+        Object result =
+                function.isSuper()
+                        ? function.invoke(method, target, values)
+                        : method.invokeConverted(target, values);
+        clear(values);
+        switch (java.returnKind) {
+            case VOID:
+                return UNDEFINED;
+            case FLOAT:
+            case DOUBLE:
+            case SMALL_INT:
+                return ScriptRuntime.wrapNumber(((Number) result).doubleValue());
+            case CHAR:
+                return ScriptRuntime.wrapNumber((Character) result);
+            case BOOLEAN:
+            case INT:
+            case LONG:
+                return result;
+            default:
+                if (result == null) {
+                    return null;
+                }
+                f.scope = scope;
+                return TreeNode.toValue(f, java.toScript(f, result, java.returnType));
+        }
+    }
+
+    /** Creates an object for compiled code, like {@link #call} does. */
+    static Object construct(TreeFrame f, NativeJavaClass type, Object[] args, Site site) {
+        ExecutableBox constructor =
+                type.isConstructable() ? select(type.members.ctors, args, site) : null;
+        if (constructor == null) {
+            return UNKNOWN;
+        }
+        JavaMethod java = of(constructor);
+        if (java.types.length != args.length || java.varArgs) {
+            return UNKNOWN;
+        }
+        VarScope scope = f.scope;
+        Object[] values = java.convert(f, args, null);
+        Object object = constructor.newInstance(values);
+        clear(values);
+        f.scope = scope;
+        return TreeNode.toValue(f, java.toScriptObject(f, object));
+    }
+
+    private static void clear(Object[] values) {
+        for (int i = values.length - 1; i >= 0; i--) {
+            values[i] = null;
+        }
+    }
+
+    private static ExecutableBox select(NativeJavaMethod function, Object[] args, Site site) {
+        ExecutableBox[] methods = function.methods;
+        if (methods.length == 1) {
+            return methods[0];
+        }
+        ResolvedOverload overload = site.overload;
+        if (overload == null || site.methods != methods || !matches(args, overload)) {
+            overload = null;
+            ResolvedOverload[] known = function.overloadCache;
+            if (known != null) {
+                for (ResolvedOverload candidate : known) {
+                    if (matches(args, candidate)) {
+                        overload = candidate;
+                        site.overload = candidate;
+                        site.methods = methods;
+                        break;
+                    }
+                }
+            }
+        }
+        return overload != null && overload.index >= 0 ? methods[overload.index] : null;
+    }
+
+    private static boolean matches(Object[] args, ResolvedOverload overload) {
+        Class<?>[] types = overload.types;
+        if (types.length != args.length) {
+            return false;
+        }
+        for (int i = 0; i < args.length; i++) {
+            Class<?> type = type(args[i]);
+            if (type != types[i] && (type != Double.class || types[i] != Integer.class)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Converts arguments, if possible without allocating an array. */
+    private Object[] convert(
+            TreeFrame f, Object[] args, Map<VariableTypeInfo, TypeInfo> mapping) {
+        int count = args.length;
+        if (count == 0) {
+            return args;
+        }
+        if (mapping != null && mapping.isEmpty()) {
+            mapping = null;
+        }
+        Object[] values = f.argumentArray(count);
+        boolean shared = true;
+        for (int i = 0; i < count; i++) {
+            Object value = args[i];
+            if (value == null && kinds[i] == OBJECT) {
+                values[i] = null;
+                continue;
+            }
+            Object converted = convert(value, i, mapping != null);
+            if (converted == null) {
+                if (shared) {
+                    // this can run scripts that make other calls
+                    values = values.clone();
+                    shared = false;
+                }
+                converted = convertSlowly(args, i, mapping);
+            }
+            values[i] = converted;
+        }
+        return values;
+    }
+
+    /** Returns what to pass for an argument in simple cases, or null. */
+    private Object convert(Object value, int i, boolean mapped) {
+        switch (kinds[i]) {
+            case INT:
+                if (value instanceof Integer) {
+                    return value;
+                } else if (value instanceof Double) {
+                    double num = (Double) value;
+                    return JavaField.isInt(num) ? (Object) (int) num : null;
+                }
+                return null;
+            case FLOAT:
+                return JavaField.isNumber(value) ? (Object) ((Number) value).floatValue() : null;
+            case DOUBLE:
+                return value instanceof Double
+                        ? value
+                        : JavaField.isNumber(value)
+                                ? (Object) ((Number) value).doubleValue()
+                                : null;
+            case BOOLEAN:
+                return value instanceof Boolean ? value : null;
+            case OBJECT:
+                return mapped || value instanceof Number
+                        ? null
+                        : JavaField.convert(value, classes[i]);
+            default:
+                return null;
+        }
+    }
+
+    private Object convertSlowly(
+            Object[] args, int i, Map<VariableTypeInfo, TypeInfo> mapping) {
+        Object value = args[i];
+        boolean isFunction = value instanceof JSFunction;
+        if (isFunction && lastClasses[i] == FUNCTION_CLASS) {
+            return NativeJavaObject.createInterfaceAdapter(classes[i], (JSFunction) value);
+        }
+        // only overloads are checked when they are selected
+        for (int j = i; j < types.length; j++) {
+            if (classes[j] != OBJECT_CLASS
+                    && NativeJavaObject.getConversionWeight(args[j], types[j])
+                            >= NativeJavaObject.CONVERSION_NONE) {
+                throw unsuitableArguments(args);
+            }
+        }
+        TypeInfo type = mapping == null ? types[i] : types[i].consolidate(mapping);
+        Object converted = Context.jsToJava(value, type);
+        if (converted instanceof Delegator) {
+            return ((Delegator) converted).getDelegee();
+        }
+        if (isFunction && converted != value && classes[i].isInterface()) {
+            lastClasses[i] = FUNCTION_CLASS;
+        }
+        return converted;
     }
 }

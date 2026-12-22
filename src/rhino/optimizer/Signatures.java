@@ -246,4 +246,21 @@ interface Signatures {
 
     /** MATH:TOUINT32: Convert the object to a Java "long" that represents an unsigned integer. */
     String MATH_TO_UINT32 = "(Ljava/lang/Object;)J";
+
+    /** CALL:ANY: Calls the target of a call with a this object, see ScriptRuntime.toCallable. */
+    String CALL_ANY =
+            "(Ljava/lang/Object;" // target
+                    + "Ljava/lang/Object;" // this
+                    + "[Ljava/lang/Object;"
+                    + "Lrhino/Context;"
+                    + "Lrhino/VarScope;"
+                    + ")Ljava/lang/Object;";
+
+    /** CALL:NEW: Creates an object. Falls back to ScriptRuntime.newObject. */
+    String CALL_NEW =
+            "(Ljava/lang/Object;"
+                    + "Lrhino/Context;"
+                    + "Lrhino/VarScope;"
+                    + "[Ljava/lang/Object;"
+                    + ")Ljava/lang/Object;";
 }

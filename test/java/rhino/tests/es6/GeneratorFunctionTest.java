@@ -152,4 +152,31 @@ public class GeneratorFunctionTest {
                         + "[...g(3)].join() + ' ' + [...g(0)].join();";
         Utils.assertWithAllModes_ES6("27,5,NaN 1,5,NaN", code);
     }
+
+    /** A generator that threw is finished, whatever it threw. */
+    @Test
+    public void nextAfterError() {
+        String code =
+                "let log = '';\n"
+                        + "function* g() { try { yield 1; missing; } finally { log += 'f'; } }\n"
+                        + "let i = g(); i.next();\n"
+                        + "try { i.next(); } catch (e) { log += e.name; }\n"
+                        + "log + i.next().done;";
+        Utils.assertWithAllModes_ES6("fReferenceErrortrue", code);
+    }
+
+    @Test
+    public void breakOutOfNestedFinally() {
+        String code =
+                "let log = '';\n"
+                        + "function f() {\n"
+                        + "  for (let i = 0; i < 2; i++) {\n"
+                        + "    try {\n"
+                        + "      try { try {} catch { continue; } finally { break; } } finally { log += 'a'; }\n"
+                        + "    } finally { log += 'b'; }\n"
+                        + "  }\n"
+                        + "}\n"
+                        + "f(); log;";
+        Utils.assertWithAllModes_ES6("ab", code);
+    }
 }

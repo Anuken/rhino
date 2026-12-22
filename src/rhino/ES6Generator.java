@@ -290,9 +290,13 @@ public final class ES6Generator extends ScriptableObject {
                 throw jse;
             }
         } catch (RhinoException re) {
+            state = State.COMPLETED;
             lineNumber = re.lineNumber();
             lineSource = re.lineSource();
             throw re;
+        } catch (RuntimeException | Error e) {
+            state = State.COMPLETED;
+            throw e;
         } finally {
             if (state == State.COMPLETED) {
                 ScriptableObject.putProperty(result, ES6Iterator.DONE_PROPERTY, Boolean.TRUE);
@@ -373,6 +377,9 @@ public final class ES6Generator extends ScriptableObject {
             lineNumber = re.lineNumber();
             lineSource = re.lineSource();
             throw re;
+        } catch (RuntimeException | Error e) {
+            state = State.COMPLETED;
+            throw e;
         } finally {
             // After an abrupt completion we are always, umm, complete,
             // and we will never delegate to the delegee again

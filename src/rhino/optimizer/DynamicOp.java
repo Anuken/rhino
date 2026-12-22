@@ -1,40 +1,45 @@
 package rhino.optimizer;
 
 import java.util.HashMap;
+import rhino.CodeSite;
 import rhino.ScriptRuntime;
 import rhino.Token;
 
 /**
  * The operations that compiled code performs through dynamic call sites (see {@link Signatures}),
- * each paired with the static runtime method that implements it generically. That method takes the
- * call site's arguments, followed by the operation's name for named operations like
- * "PROP:GET:{name}" and by {@link #intArg} where one is set.
+ * each paired with the runtime method that implements it generically. That method takes the call
+ * site's arguments, followed by the operation's name for named operations like "PROP:GET:{name}"
+ * and by {@link #intArg} where one is set. Operations with {@link #hasSite} are implemented by a
+ * method of {@link CodeSite} instead, which knows the name.
  *
- * <p>Without invokedynamic, compiled code calls these methods directly. With it, the method is the
- * fallback that {@link rhino.optimizer.indy.Bootstrapper} links when no faster specialization
- * applies.
+ * <p>Without invokedynamic, compiled code calls these methods directly. Instead of the methods of a
+ * site, it calls those with the same name in {@link OptRuntime}, whose last arguments are the sites
+ * of the script, the index in them, and the name. With invokedynamic, the method is the fallback
+ * that {@link rhino.optimizer.indy.Bootstrapper} links when no faster specialization applies.
  */
 public enum DynamicOp {
-    PROP_GET("PROP:GET", true, true, "propGet"),
-    PROP_GETNOWARN("PROP:GETNOWARN", true, true, "propGetNoWarn"),
+    PROP_GET("PROP:GET", true, "propGet"),
+    PROP_GETNOWARN("PROP:GETNOWARN", true, "propGetNoWarn"),
     PROP_GETSUPER("PROP:GETSUPER", true, true, "propGetSuper"),
-    PROP_GETWITHTHIS("PROP:GETWITHTHIS", true, true, "propGetWithThis"),
-    PROP_GETWITHTHISOPTIONAL("PROP:GETWITHTHISOPTIONAL", true, true, "propGetWithThisOptional"),
-    PROP_SET("PROP:SET", true, true, "propSet"),
+    PROP_GETWITHTHIS("PROP:GETWITHTHIS", true, "propGetWithThis"),
+    PROP_GETWITHTHISOPTIONAL("PROP:GETWITHTHISOPTIONAL", true, "propGetWithThisOptional"),
+    PROP_SET("PROP:SET", true, "propSet"),
     PROP_SETSUPER("PROP:SETSUPER", true, true, "propSetSuper"),
-    PROP_GETELEMENT("PROP:GETELEMENT", false, false, "getObjectElem"),
+    PROP_GETELEMENT("PROP:GETELEMENT", false, "propGetElement"),
     PROP_GETELEMENTSUPER("PROP:GETELEMENTSUPER", false, false, "getSuperElem"),
-    PROP_GETINDEX("PROP:GETINDEX", false, false, "getObjectIndex"),
-    PROP_SETELEMENT("PROP:SETELEMENT", false, false, "setObjectElem"),
+    PROP_GETINDEX("PROP:GETINDEX", false, "propGetIndex"),
+    PROP_SETELEMENT("PROP:SETELEMENT", false, "propSetElement"),
     PROP_SETELEMENTSUPER("PROP:SETELEMENTSUPER", false, false, "setSuperElem"),
-    PROP_SETINDEX("PROP:SETINDEX", false, false, "setObjectIndex"),
+    PROP_SETINDEX("PROP:SETINDEX", false, "propSetIndex"),
     NAME_BIND("NAME:BIND", true, true, "nameBind"),
-    NAME_GET("NAME:GET", true, true, "nameGet"),
-    NAME_GETWITHTHIS("NAME:GETWITHTHIS", true, true, "nameGetWithThis"),
-    NAME_GETWITHTHISOPTIONAL("NAME:GETWITHTHISOPTIONAL", true, true, "nameGetWithThisOptional"),
-    NAME_SET("NAME:SET", true, false, "setName"),
-    NAME_SETSTRICT("NAME:SETSTRICT", true, false, "strictSetName"),
+    NAME_GET("NAME:GET", true, "nameGet"),
+    NAME_GETWITHTHIS("NAME:GETWITHTHIS", true, "nameGetWithThis"),
+    NAME_GETWITHTHISOPTIONAL("NAME:GETWITHTHISOPTIONAL", true, "nameGetWithThisOptional"),
+    NAME_SET("NAME:SET", true, "nameSet"),
+    NAME_SETSTRICT("NAME:SETSTRICT", true, "nameSetStrict"),
     NAME_SETCONST("NAME:SETCONST", true, false, "setConst"),
+    CALL_ANY("CALL:ANY", false, "call"),
+    CALL_NEW("CALL:NEW", false, "create"),
     MATH_ADD("MATH:ADD", false, false, "add"),
     MATH_TOBOOLEAN("MATH:TOBOOLEAN", false, false, "toBoolean"),
     MATH_TOINT32("MATH:TOINT32", false, false, "toInt32"),
@@ -63,10 +68,10 @@ public enum DynamicOp {
 
     public final boolean named;
 
-    /**
-     * True if the implementing method is in {@link OptRuntime}, otherwise {@link ScriptRuntime}.
-     */
-    public final boolean inOptRuntime;
+    public final boolean hasSite;
+
+    /** The class with the static method that implements the operation. */
+    public final Class<?> owner;
 
     public final String method;
 
@@ -75,7 +80,17 @@ public enum DynamicOp {
     DynamicOp(String id, boolean named, boolean inOptRuntime, String method) {
         this.id = id;
         this.named = named;
-        this.inOptRuntime = inOptRuntime;
+        this.hasSite = false;
+        this.owner = inOptRuntime ? OptRuntime.class : ScriptRuntime.class;
+        this.method = method;
+        this.intArg = NO_INT_ARG;
+    }
+
+    DynamicOp(String id, boolean named, String method) {
+        this.id = id;
+        this.named = named;
+        this.hasSite = true;
+        this.owner = OptRuntime.class;
         this.method = method;
         this.intArg = NO_INT_ARG;
     }
@@ -83,23 +98,19 @@ public enum DynamicOp {
     DynamicOp(String id, int compareToken) {
         this.id = id;
         this.named = false;
-        this.inOptRuntime = false;
+        this.hasSite = false;
+        this.owner = ScriptRuntime.class;
         this.method = "compare";
         this.intArg = compareToken;
     }
 
-    public Class<?> ownerClass() {
-        return inOptRuntime ? OptRuntime.class : ScriptRuntime.class;
-    }
-
-    public String ownerName() {
-        return inOptRuntime ? "rhino/optimizer/OptRuntime" : "rhino/ScriptRuntime";
-    }
-
-    /** Signature of the implementing method, given the call site's signature. */
+    /** Signature of the implementing static method, given the call site's signature. */
     public String methodSignature(String siteSignature) {
         int end = siteSignature.indexOf(')');
         String extra = named ? "Ljava/lang/String;" : intArg != NO_INT_ARG ? "I" : "";
+        if (hasSite) {
+            extra = "[Lrhino/CodeSite;I" + extra;
+        }
         return siteSignature.substring(0, end) + extra + siteSignature.substring(end);
     }
 

@@ -96,7 +96,9 @@ abstract class JavaMember {
 
         @Override
         Object get(TreeFrame f) {
+            VarScope scope = f.scope;
             Object value = getter.invoke(f.javaObject, ScriptRuntime.emptyArgs);
+            f.scope = scope;
             if (value == null) {
                 return null;
             }
