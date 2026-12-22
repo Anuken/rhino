@@ -30,6 +30,9 @@ final class JavaMethod extends JavaMember {
 
     private static final int MAX_ARGS = 32;
 
+    // problems with arguments
+    private static final int NOT_CONVERTED = 1, NOT_MATCHING = 2;
+
     /** After that many different overloads, a call no longer guesses which one is next. */
     private static final int MAX_MISSES = 16;
 
@@ -140,14 +143,19 @@ final class JavaMethod extends JavaMember {
         final ExecutableBox[] methods;
         final JavaMethod method;
         final boolean isSuper;
-        // of the arguments if there are overloads
+        // of the arguments if there are overloads, with only one class for all numbers
         final Class<?>[] types;
 
         Likely(NativeJavaMethod function, JavaMethod method, ResolvedOverload overload) {
             methods = function.methods;
             this.method = method;
             isSuper = function.isSuper();
-            types = methods.length == 1 ? null : overload.types;
+            types = methods.length == 1 ? null : overload.types.clone();
+            for (int i = 0; types != null && i < types.length; i++) {
+                if (types[i] == INTEGER_CLASS) {
+                    types[i] = DOUBLE_CLASS;
+                }
+            }
         }
     }
 
@@ -289,76 +297,109 @@ final class JavaMethod extends JavaMember {
     private boolean evaluateRegisters(TreeFrame f, TreeNode[] args, int start, Class<?>[] types) {
         int base = f.registers;
         f.reserveRegisters(start + args.length);
-        boolean converted = true, matches = true;
+        int problems = 0;
         for (int i = 0; i < args.length; i++) {
             Object value = args[i].evalJava(f);
-            int register = start + i, kind = kinds[i];
-            Class<?> type;
-            if (value == NUMBER || value == INTEGER) {
-                double num = f.num;
-                f.registerNums[register] = num;
-                value = NUMBER;
-                type = DOUBLE_CLASS;
-                if (kind == INT && JavaField.isInt(num)) {
-                    f.registerLongs[register] = (int) num;
-                } else if (kind == LONG && JavaField.isLong(num)) {
-                    f.registerLongs[register] = (long) num;
-                } else {
-                    converted &= kind == FLOAT || kind == DOUBLE;
+            int kind = kinds[i];
+            if (value == NUMBER) {
+                if (kind >= FLOAT
+                        && kind != OBJECT
+                        && (types == null || types[i] == DOUBLE_CLASS)) {
+                    f.registerNums[start + i] = f.num;
+                    f.registerValues[start + i] = value;
+                    continue;
                 }
-            } else if (value == null) {
-                f.registerNums[register] = 0;
-                type = null;
-                converted &= kind == OBJECT;
-            } else if (value == TRUE || value == FALSE) {
-                f.registerNums[register] = 0;
-                type = BOOLEAN_CLASS;
-                converted &= kind == BOOLEAN;
-                f.registerLongs[register] = value == TRUE ? 1 : 0;
-            } else {
-                type = value.getClass();
-                double raw = 0;
-                if (value == JAVA) {
-                    value = f.java;
-                    type = value.getClass();
-                    raw = 1;
-                } else if (type == WRAPPER_CLASS) {
-                    Object object = ((NativeJavaObject) value).javaObject;
-                    if (object != null) {
-                        value = object;
-                        type = object.getClass();
-                        raw = 1;
-                    }
-                } else if (type == DOUBLE_CLASS || type == INTEGER_CLASS) {
-                    raw = ((Number) value).doubleValue();
-                    value = NUMBER;
-                    type = DOUBLE_CLASS;
-                } else if (type != STRING_CLASS && types != null && value instanceof Wrapper) {
-                    matches = false;
+            } else if (value == INTEGER) {
+                if (kind == INT && (types == null || types[i] == DOUBLE_CLASS)) {
+                    f.registerNums[start + i] = f.num;
+                    f.registerLongs[start + i] = (int) f.num;
+                    f.registerValues[start + i] = NUMBER;
+                    continue;
                 }
-                f.registerNums[register] = raw;
-                if (value == NUMBER || raw == 0 && type != STRING_CLASS || kind != OBJECT) {
-                    converted = false;
-                } else if (type == STRING_CLASS) {
-                    converted &= classes[i] == STRING_CLASS;
-                } else if (type != lastClasses[i]) {
-                    if (classes[i].isInstance(value)) {
-                        lastClasses[i] = type;
-                    } else {
-                        converted = false;
-                    }
+            } else if (value == JAVA && kind == OBJECT) {
+                Object object = f.java;
+                Class<?> type = object.getClass();
+                if (type == lastClasses[i] && (types == null || types[i] == type)) {
+                    f.registerNums[start + i] = 1;
+                    f.registerValues[start + i] = object;
+                    continue;
                 }
             }
-            if (types != null && type != types[i]) {
-                matches &= type == DOUBLE_CLASS && types[i] == INTEGER_CLASS;
-            }
-            f.registerValues[register] = value;
+            problems |= putRegister(f, value, i, start + i, types);
         }
         f.registers = base;
-        if (matches && !converted) {
+        if (problems == NOT_CONVERTED) {
             convertRegisters(f, start, null);
         }
-        return matches;
+        return problems <= NOT_CONVERTED;
+    }
+
+    /** Stores an argument in a register, and returns whether there was a problem with it. */
+    private int putRegister(
+            TreeFrame f, Object value, int index, int register, Class<?>[] expected) {
+        int kind = kinds[index];
+        boolean converted, matches = true;
+        Class<?> type;
+        double raw = 0;
+        if (value == NUMBER || value == INTEGER) {
+            double num = f.num;
+            raw = num;
+            value = NUMBER;
+            type = DOUBLE_CLASS;
+            if (kind == INT && JavaField.isInt(num)) {
+                f.registerLongs[register] = (int) num;
+                converted = true;
+            } else if (kind == LONG && JavaField.isLong(num)) {
+                f.registerLongs[register] = (long) num;
+                converted = true;
+            } else {
+                converted = kind == FLOAT || kind == DOUBLE;
+            }
+        } else if (value == null) {
+            type = null;
+            converted = kind == OBJECT;
+        } else if (value == TRUE || value == FALSE) {
+            type = BOOLEAN_CLASS;
+            converted = kind == BOOLEAN;
+            f.registerLongs[register] = value == TRUE ? 1 : 0;
+        } else {
+            type = value.getClass();
+            if (value == JAVA) {
+                value = f.java;
+                type = value.getClass();
+                raw = 1;
+            } else if (type == WRAPPER_CLASS) {
+                Object object = ((NativeJavaObject) value).javaObject;
+                if (object != null) {
+                    value = object;
+                    type = object.getClass();
+                    raw = 1;
+                }
+            } else if (type == DOUBLE_CLASS || type == INTEGER_CLASS) {
+                raw = ((Number) value).doubleValue();
+                value = NUMBER;
+                type = DOUBLE_CLASS;
+            } else if (type != STRING_CLASS && expected != null && value instanceof Wrapper) {
+                matches = false;
+            }
+            if (value == NUMBER || raw == 0 && type != STRING_CLASS || kind != OBJECT) {
+                converted = false;
+            } else if (type == STRING_CLASS) {
+                converted = classes[index] == STRING_CLASS;
+            } else {
+                converted = type == lastClasses[index];
+                if (!converted && classes[index].isInstance(value)) {
+                    lastClasses[index] = type;
+                    converted = true;
+                }
+            }
+        }
+        f.registerNums[register] = raw;
+        f.registerValues[register] = value;
+        if (expected != null && type != expected[index]) {
+            matches = false;
+        }
+        return (converted ? 0 : NOT_CONVERTED) | (matches ? 0 : NOT_MATCHING);
     }
 
     private static Object[] takeArguments(TreeFrame f, int start, int count) {

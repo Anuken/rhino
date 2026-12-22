@@ -109,6 +109,64 @@ final class TreeFunction {
     }
 
     /**
+     * Returns a frame to put the arguments of a call from Java in, for {@link #callFromJava}. If
+     * this returns null, the function has to be called in the general way.
+     */
+    static TreeFrame frameForJava(Context cx, TreeFrame caller, JSFunction function) {
+        TreeFunction code = function.getDescriptor().getTree();
+        if (code == null
+                || code.collectsArguments
+                || caller.depth >= cx.treeDepthLimit
+                || cx.topCallScope == null && !cx.getFactory().hasPlainTopCalls) {
+            return null;
+        }
+        TreeFrame f = caller.takeCallee(code.frameSize);
+        f.code = code;
+        return f;
+    }
+
+    /** Does what {@link JSFunction#call} does, with fewer calls. */
+    static Object callFromJava(
+            Context cx,
+            TreeFrame caller,
+            TreeFrame f,
+            JSFunction function,
+            VarScope scope,
+            Object thisObj) {
+        InterpreterFrame previous = cx.lastInterpreterFrame;
+        NativeCall previousActivation = cx.currentActivationCall;
+        boolean previousStrict = cx.isStrictMode();
+        boolean isTopCall = cx.topCallScope == null;
+        if (isTopCall) {
+            cx.topCallScope = ScriptableObject.getTopLevelScope(scope);
+            cx.useDynamicScope = cx.hasFeature(Context.FEATURE_DYNAMIC_SCOPE);
+        }
+        caller.putCallee(f);
+        try {
+            Object value =
+                    f.code.invoke(
+                            f,
+                            function,
+                            function.getDeclarationScope(),
+                            function.getThisObj(thisObj),
+                            null,
+                            function.getLexicalNewTarget());
+            if (value == TreeNode.NUMBER) {
+                return ScriptRuntime.wrapNumber(f.num);
+            }
+            return isTopCall && value instanceof ConsString ? value.toString() : value;
+        } catch (Throwable e) {
+            caller.unwind(previousActivation, previousStrict);
+            cx.lastInterpreterFrame = previous;
+            throw TreeNode.rethrow(e);
+        } finally {
+            if (isTopCall) {
+                cx.topCallScope = null;
+            }
+        }
+    }
+
+    /**
      * Runs this code in a frame whose parameters are set, or with an array of arguments if {@link
      * #collectsArguments} is set. A number is left in the frame.
      *

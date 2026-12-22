@@ -39,12 +39,9 @@ final class TreeCalls {
             callee = f.takeCallee(code.frameSize);
             int params = code.paramCount;
             for (int i = 0; i < args.length; i++) {
-                Object value = args[i].eval(f);
+                Object value = args[i].evalJava(f);
                 if (i < params) {
-                    if (value == TreeNode.NUMBER) {
-                        callee.nums[i] = f.num;
-                    }
-                    callee.vars[i] = value;
+                    setParameter(callee, i, f, value);
                 }
             }
         }
@@ -52,6 +49,18 @@ final class TreeCalls {
         Object result = code.invoke(callee, function, scope, thisObj, array, newTarget);
         f.num = callee.num;
         return result;
+    }
+
+    /** Passes the last result of {@link TreeNode#evalJava} of a frame to a call it makes. */
+    private static void setParameter(TreeFrame callee, int index, TreeFrame f, Object value) {
+        if (value == TreeNode.NUMBER || value == TreeNode.INTEGER) {
+            callee.nums[index] = f.num;
+            value = TreeNode.NUMBER;
+        } else if (value == TreeNode.JAVA) {
+            callee.setJavaVar(index, f.java, f.javaClass);
+            return;
+        }
+        callee.vars[index] = value;
     }
 
     /** Runs a function with an array of arguments. */
@@ -186,7 +195,28 @@ final class TreeCalls {
         @Override
         Object evalJava(TreeFrame f) {
             Object o = object.evalJava(f);
-            JavaMember member = site.find(f, o);
+            JavaMember member;
+            JavaSite.Plain plain;
+            JavaSite.Entry entry;
+            NativeJavaObject wrapper;
+            if (o == JAVA) {
+                if ((plain = site.plain).type == f.javaClass) {
+                    f.javaObject = f.java;
+                    f.javaWrapper = null;
+                    member = plain.member;
+                } else {
+                    member = site.find(f, o);
+                }
+            } else if (o != null
+                    && (entry = site.first) != null
+                    && entry.wrapperClass == o.getClass()
+                    && (wrapper = (NativeJavaObject) o).members == entry.members) {
+                f.javaObject = wrapper.javaObject;
+                f.javaWrapper = wrapper;
+                member = entry.member;
+            } else {
+                member = o instanceof ScriptableObject ? null : site.find(f, o);
+            }
             if (member != null && member.function != null) {
                 return JavaMethod.call(f, member.function, args, javaCall);
             }
@@ -449,12 +479,9 @@ final class TreeCalls {
             } else {
                 callee = f.takeCallee(code.frameSize);
                 for (int i = 0; i < args.length; i++) {
-                    Object value = args[i].eval(f);
+                    Object value = args[i].evalJava(f);
                     if (i < code.paramCount) {
-                        if (value == NUMBER) {
-                            callee.nums[i] = f.num;
-                        }
-                        callee.vars[i] = value;
+                        setParameter(callee, i, f, value);
                     }
                 }
             }

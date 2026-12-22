@@ -88,6 +88,18 @@ abstract class TreeNode {
         return value == JAVA ? wrapJava(f) : value == INTEGER ? NUMBER : value;
     }
 
+    /** Stores the last result of {@link #evalJava} in a variable. */
+    static void storeJava(TreeFrame f, int var, Object value) {
+        if (value == NUMBER || value == INTEGER) {
+            f.nums[var] = f.num;
+            value = NUMBER;
+        } else if (value == JAVA) {
+            f.setJavaVar(var, f.java, f.javaClass);
+            return;
+        }
+        f.vars[var] = value;
+    }
+
     static Object box(Object value, double num) {
         return value == NUMBER
                 ? ScriptRuntime.wrapNumber(num)

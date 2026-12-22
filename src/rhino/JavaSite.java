@@ -16,10 +16,10 @@ final class JavaSite {
 
     private final String name;
     private final boolean call;
-    private Plain plain = NO_PLAIN;
+    Plain plain = NO_PLAIN;
     // the last class of objects that aren't Java objects
     private Class<?> scriptClass;
-    private Entry first;
+    Entry first;
     private int entries;
 
     /** If call is true, the members are what a method call uses, which prefers methods to fields. */
@@ -29,7 +29,7 @@ final class JavaSite {
     }
 
     /** The last class of objects without wrappers. */
-    private static final class Plain {
+    static final class Plain {
         final PlainClass type;
         final JavaMember member;
 
@@ -39,7 +39,7 @@ final class JavaSite {
         }
     }
 
-    private static final class Entry {
+    static final class Entry {
         final JavaMembers members;
         final Class<?> wrapperClass;
         final JavaMember member;
@@ -55,7 +55,8 @@ final class JavaSite {
 
     /**
      * Returns the member of a result of {@link TreeNode#evalJava}, whose object is then in the
-     * frame, or null if only the general code can handle the object.
+     * frame, or null if only the general code can handle the object. Hot callers check {@link
+     * #plain} and {@link #first} themselves, and skip this for script objects.
      */
     JavaMember find(TreeFrame f, Object object) {
         if (object == null) {

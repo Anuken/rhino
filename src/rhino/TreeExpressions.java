@@ -51,18 +51,27 @@ final class TreeExpressions {
             Object value = f.vars[var];
             if (value == NUMBER) {
                 f.num = f.nums[var];
+            } else if (value == JAVA) {
+                return f.wrapVar(var);
             }
             return value;
         }
 
-        // the same, to save a call
         @Override
         Object evalJava(TreeFrame f) {
             Object value = f.vars[var];
             if (value == NUMBER) {
                 f.num = f.nums[var];
+            } else if (value == JAVA) {
+                f.loadJavaVar(var);
             }
             return value;
+        }
+
+        @Override
+        boolean test(TreeFrame f) {
+            Object value = evalJava(f);
+            return value == TRUE || value != FALSE && isTrue(f, value);
         }
     }
 
@@ -83,6 +92,17 @@ final class TreeExpressions {
             }
             f.vars[var] = v;
             return v;
+        }
+
+        @Override
+        void run(TreeFrame f) {
+            Object v = value.evalJava(f);
+            if (v == NUMBER) {
+                f.nums[var] = f.num;
+                f.vars[var] = NUMBER;
+            } else {
+                storeJava(f, var, v);
+            }
         }
     }
 
@@ -140,6 +160,15 @@ final class TreeExpressions {
             }
             return v;
         }
+
+        @Override
+        void run(TreeFrame f) {
+            if (initializedVar < 0) {
+                storeJava(f, var, value.evalJava(f));
+            } else {
+                eval(f);
+            }
+        }
     }
 
     static final class VarNotConst extends TreeNode {
@@ -191,7 +220,7 @@ final class TreeExpressions {
         }
 
         private Object slow(TreeFrame f, Object value) {
-            Number number = ScriptRuntime.toNumeric(value);
+            Number number = ScriptRuntime.toNumeric(value == JAVA ? f.wrapVar(var) : value);
             if (number instanceof BigInteger) {
                 BigInteger result = ((BigInteger) number).add(BigInteger.valueOf((long) delta));
                 f.vars[var] = result;
@@ -237,6 +266,12 @@ final class TreeExpressions {
     static final class This extends TreeNode {
         @Override
         Object eval(TreeFrame f) {
+            return f.thisObj;
+        }
+
+        // the same, to save a call
+        @Override
+        Object evalJava(TreeFrame f) {
             return f.thisObj;
         }
     }
@@ -333,6 +368,19 @@ final class TreeExpressions {
 
         @Override
         Object eval(TreeFrame f) {
+            NameLookup lookup = this.lookup;
+            if (lookup != null) {
+                Object value = lookup.read(f);
+                if (value != NOT_FOUND) {
+                    return value;
+                }
+            }
+            return find(f);
+        }
+
+        // the same, to save a call
+        @Override
+        Object evalJava(TreeFrame f) {
             NameLookup lookup = this.lookup;
             if (lookup != null) {
                 Object value = lookup.read(f);
@@ -526,7 +574,28 @@ final class TreeExpressions {
         @Override
         Object evalJava(TreeFrame f) {
             Object o = object.evalJava(f);
-            JavaMember member = site.find(f, o);
+            JavaMember member;
+            JavaSite.Plain plain;
+            JavaSite.Entry entry;
+            NativeJavaObject wrapper;
+            if (o == JAVA) {
+                if ((plain = site.plain).type == f.javaClass) {
+                    f.javaObject = f.java;
+                    f.javaWrapper = null;
+                    member = plain.member;
+                } else {
+                    member = site.find(f, o);
+                }
+            } else if (o != null
+                    && (entry = site.first) != null
+                    && entry.wrapperClass == o.getClass()
+                    && (wrapper = (NativeJavaObject) o).members == entry.members) {
+                f.javaObject = wrapper.javaObject;
+                f.javaWrapper = wrapper;
+                member = entry.member;
+            } else {
+                member = o instanceof ScriptableObject ? null : site.find(f, o);
+            }
             if (member != null) {
                 Object value = member.get(f);
                 if (value != NOT_FOUND) {
@@ -633,13 +702,34 @@ final class TreeExpressions {
         @Override
         Object evalJava(TreeFrame f) {
             Object o = object.evalJava(f);
-            JavaMember member = site.find(f, o);
+            JavaMember member;
+            JavaSite.Plain plain;
+            JavaSite.Entry entry;
+            NativeJavaObject wrapper;
+            if (o == JAVA) {
+                if ((plain = site.plain).type == f.javaClass) {
+                    f.javaObject = f.java;
+                    f.javaWrapper = null;
+                    member = plain.member;
+                } else {
+                    member = site.find(f, o);
+                }
+            } else if (o != null
+                    && (entry = site.first) != null
+                    && entry.wrapperClass == o.getClass()
+                    && (wrapper = (NativeJavaObject) o).members == entry.members) {
+                f.javaObject = wrapper.javaObject;
+                f.javaWrapper = wrapper;
+                member = entry.member;
+            } else {
+                member = o instanceof ScriptableObject ? null : site.find(f, o);
+            }
             if (member == null) {
                 o = toValue(f, o);
                 return set(f, o, name, property, value.eval(f), f.num);
             }
             Object target = f.javaObject;
-            NativeJavaObject wrapper = f.javaWrapper;
+            wrapper = f.javaWrapper;
             PlainClass type = f.javaClass;
             Object v = value.evalJava(f);
             if (v == INTEGER) {
@@ -699,7 +789,7 @@ final class TreeExpressions {
             Object o = object.evalJava(f);
             Object java = o == JAVA ? f.java : null;
             PlainClass type = f.javaClass;
-            JavaMember member = site.find(f, o);
+            JavaMember member = o instanceof ScriptableObject ? null : site.find(f, o);
             if (member != null) {
                 Object target = f.javaObject;
                 NativeJavaObject wrapper = f.javaWrapper;

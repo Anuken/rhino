@@ -19,12 +19,20 @@ final class TreeFrame extends InterpreterFrame {
 
     final Context cx;
 
-    /** Parameters and variables, followed by temporaries. DOUBLE_MARK stands for one in nums. */
+    /**
+     * Parameters and variables, followed by temporaries. {@link TreeNode#NUMBER} stands for one in
+     * nums, and {@link TreeNode#JAVA} for a Java object without a wrapper in javaVars.
+     */
     Object[] vars = new Object[INITIAL_SIZE];
 
     double[] nums = new double[INITIAL_SIZE];
 
-    /** The value of the last expression that evaluated to DOUBLE_MARK. */
+    // with the length of vars, or null if this frame never held a Java object
+    private Object[] javaVars;
+    private PlainClass[] javaClasses;
+    private boolean holdsJava;
+
+    /** The value of the last expression that evaluated to {@link TreeNode#NUMBER}. */
     double num;
 
     /** The value of the last expression that evaluated to {@link TreeNode#JAVA}, and its class. */
@@ -119,6 +127,7 @@ final class TreeFrame extends InterpreterFrame {
         int length = Math.max(size, vars.length * 2);
         vars = new Object[length];
         nums = new double[length];
+        javaVars = null;
         Arrays.fill(vars, Undefined.instance);
     }
 
@@ -128,6 +137,10 @@ final class TreeFrame extends InterpreterFrame {
         Object undefined = TreeNode.UNDEFINED;
         for (int i = code.frameSize - 1; i >= 0; i--) {
             vars[i] = undefined;
+        }
+        if (holdsJava) {
+            holdsJava = false;
+            Arrays.fill(javaVars, 0, code.frameSize, null);
         }
         code = null;
         function = null;
@@ -208,8 +221,36 @@ final class TreeFrame extends InterpreterFrame {
         Object value = vars[index];
         if (value == TreeNode.NUMBER) {
             num = nums[index];
+        } else if (value == TreeNode.JAVA) {
+            value = wrapVar(index);
         }
         return value;
+    }
+
+    /** Stores a Java object without a wrapper. */
+    void setJavaVar(int index, Object object, PlainClass type) {
+        if (javaVars == null) {
+            javaVars = new Object[vars.length];
+            javaClasses = new PlainClass[vars.length];
+        }
+        holdsJava = true;
+        javaVars[index] = object;
+        javaClasses[index] = type;
+        vars[index] = TreeNode.JAVA;
+    }
+
+    /** Makes a Java object that a variable holds the last result of {@link TreeNode#evalJava}. */
+    void loadJavaVar(int index) {
+        java = javaVars[index];
+        javaClass = javaClasses[index];
+    }
+
+    /** Replaces a Java object that a variable holds by its wrapper, and returns that. */
+    Object wrapVar(int index) {
+        loadJavaVar(index);
+        Object wrapper = TreeNode.wrapJava(this);
+        vars[index] = wrapper;
+        return wrapper;
     }
 
     @Override

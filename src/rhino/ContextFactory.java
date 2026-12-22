@@ -8,6 +8,7 @@
 
 package rhino;
 
+import java.lang.reflect.Method;
 import rhino.config.RhinoConfig;
 
 /**
@@ -113,6 +114,9 @@ public class ContextFactory {
     private volatile Object listeners;
     private boolean disabledListening;
     private ClassLoader applicationClassLoader;
+
+    /** Whether nothing overrides doTopCall, so that calls of functions don't have to use it. */
+    final boolean hasPlainTopCalls = hasPlainTopCalls(getClass());
 
     /** Listener of {@link Context} creation and release events. */
     public interface Listener {
@@ -309,6 +313,18 @@ public class ContextFactory {
             Callable callable, Context cx, VarScope scope, Object thisObj, Object[] args) {
         Object result = callable.call(cx, scope, thisObj, args);
         return result instanceof ConsString ? result.toString() : result;
+    }
+
+    private static boolean hasPlainTopCalls(Class<?> cl) {
+        while (cl != ContextFactory.class) {
+            for (Method method : cl.getDeclaredMethods()) {
+                if (method.getName().equals("doTopCall")) {
+                    return false;
+                }
+            }
+            cl = cl.getSuperclass();
+        }
+        return true;
     }
 
     /**

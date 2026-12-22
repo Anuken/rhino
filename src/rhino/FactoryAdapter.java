@@ -136,6 +136,32 @@ final class FactoryAdapter {
         return instance.self(factory.newInstance(type, ctor.asConstructor(), args, instance));
     }
 
+    /** Stores an argument in a frame, which doesn't need a wrapper if its class is plain. */
+    private static void setArgument(
+            Context cx,
+            VarScope scope,
+            TreeFrame f,
+            Object value,
+            Class<?> type,
+            PlainClass[] plain,
+            int index) {
+        PlainClass last = plain[index];
+        if (value == null) {
+            f.setVar(index, null);
+        } else if (last != null
+                && last.cl == value.getClass()
+                && last.factory == cx.getWrapFactory()) {
+            f.setJavaVar(index, value, last);
+        } else if (!type.isPrimitive()) {
+            f.setVar(index, wrapObject(cx, scope, value, plain, index));
+        } else if (value instanceof Number) {
+            f.num = ((Number) value).doubleValue();
+            f.setVar(index, TreeNode.NUMBER);
+        } else {
+            f.setVar(index, wrapArg(value, type));
+        }
+    }
+
     /** Converts an argument to a script value; plain has the class of the last one at the index. */
     private static Object wrapObject(
             Context cx, VarScope scope, Object value, PlainClass[] plain, int index) {
@@ -199,10 +225,9 @@ final class FactoryAdapter {
             return self;
         }
 
-        private Function function(Context cx, int index) {
+        private Function function(TreeFrame frame, int index) {
             String name = names[index];
-            if (cx != null && delegee instanceof ScriptableObject) {
-                TreeFrame frame = TreeFrame.current(cx);
+            if (frame != null && delegee instanceof ScriptableObject) {
                 Object value = functions[index].get(frame, (ScriptableObject) delegee);
                 if (value instanceof JSFunction) {
                     return (JSFunction) value;
@@ -215,18 +240,11 @@ final class FactoryAdapter {
         public Object invoke(Object adapter, int index, Object[] args) {
             Class<?>[] types = parameterTypes[index];
             Context cx = Context.getCurrentContext();
-            Function function = function(cx, index);
+            TreeFrame caller = cx == null ? null : TreeFrame.current(cx);
+            Function function = function(caller, index);
             Class<?> returnType = returnTypes[index];
             if (function != null && cx != null) {
-                VarScope scope = function.getDeclarationScope();
-                for (int i = 0; i < args.length; i++) {
-                    if (types[i].isPrimitive()) {
-                        args[i] = wrapArg(args[i], types[i]);
-                    } else if (args[i] != null) {
-                        args[i] = wrapObject(cx, scope, args[i], plainArgs[index], i);
-                    }
-                }
-                Object result = function.call(cx, scope, self(adapter), args);
+                Object result = call(cx, caller, function, self(adapter), index, args);
                 return returnType == Void.TYPE ? null : convertResult(result, returnType);
             }
             for (int i = 0; i < args.length; i++) {
@@ -236,6 +254,37 @@ final class FactoryAdapter {
                     JavaAdapter.callMethod(
                             contextFactory, self(adapter), function, args, wrappedArgs[index]);
             return convertResult(result, returnType);
+        }
+
+        private Object call(
+                Context cx,
+                TreeFrame caller,
+                Function function,
+                Scriptable self,
+                int index,
+                Object[] args) {
+            Class<?>[] types = parameterTypes[index];
+            PlainClass[] plain = plainArgs[index];
+            VarScope scope = function.getDeclarationScope();
+            if (function instanceof JSFunction) {
+                TreeFrame f = TreeFunction.frameForJava(cx, caller, (JSFunction) function);
+                if (f != null) {
+                    int count = Math.min(args.length, f.code.paramCount);
+                    for (int i = 0; i < count; i++) {
+                        setArgument(cx, scope, f, args[i], types[i], plain, i);
+                    }
+                    return TreeFunction.callFromJava(
+                            cx, caller, f, (JSFunction) function, scope, self);
+                }
+            }
+            for (int i = 0; i < args.length; i++) {
+                if (types[i].isPrimitive()) {
+                    args[i] = wrapArg(args[i], types[i]);
+                } else if (args[i] != null) {
+                    args[i] = wrapObject(cx, scope, args[i], plain, i);
+                }
+            }
+            return function.call(cx, scope, self, args);
         }
     }
 
