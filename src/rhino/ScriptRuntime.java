@@ -2654,6 +2654,10 @@ public class ScriptRuntime {
         boolean enumNumbers;
 
         Scriptable iterator;
+        // for ENUMERATE_VALUES_IN_ORDER: the next method of the iterator, or the array that is
+        // iterated without one
+        Object next;
+        NativeArray array;
     }
 
     public static Scriptable toIterator(Context cx, Scriptable obj, boolean keyOnly) {
@@ -2706,7 +2710,7 @@ public class ScriptRuntime {
         if (enumType == ENUMERATE_VALUES_IN_ORDER) {
             x.enumType = enumType;
             x.iterator = null;
-            return enumInitInOrder(cx, x);
+            return enumInitInOrder(cx, scope, x);
         }
         if (x.obj == null) {
             // null or undefined do not cause errors but rather lead to empty
@@ -2729,7 +2733,11 @@ public class ScriptRuntime {
         return x;
     }
 
-    private static Object enumInitInOrder(Context cx, IdEnumeration x) {
+    private static Object enumInitInOrder(Context cx, VarScope current, IdEnumeration x) {
+        if (NativeArrayIterator.isDefaultFor(x.obj, current)) {
+            x.array = (NativeArray) x.obj;
+            return x;
+        }
         if (!(x.obj instanceof SymbolScriptable)
                 || !ScriptableObject.hasProperty(x.obj, SymbolKey.ITERATOR)) {
             throw typeErrorById("msg.not.iterable", toString(x.obj));
@@ -2752,6 +2760,7 @@ public class ScriptRuntime {
             throw typeErrorById("msg.not.iterable", toString(x.obj));
         }
         x.iterator = (Scriptable) v;
+        x.next = ScriptableObject.getProperty(x.iterator, ES6Iterator.NEXT_METHOD);
         return x;
     }
 
@@ -2769,10 +2778,10 @@ public class ScriptRuntime {
 
     public static Boolean enumNext(Object enumObj, Context cx) {
         IdEnumeration x = (IdEnumeration) enumObj;
+        if (x.enumType == ENUMERATE_VALUES_IN_ORDER) {
+            return enumNextInOrder(x, cx);
+        }
         if (x.iterator != null) {
-            if (x.enumType == ENUMERATE_VALUES_IN_ORDER) {
-                return enumNextInOrder(x, cx);
-            }
             Object v = ScriptableObject.getProperty(x.iterator, "next");
             if (!(v instanceof Callable)) return Boolean.FALSE;
             Callable f = (Callable) v;
@@ -2821,9 +2830,26 @@ public class ScriptRuntime {
     }
 
     private static Boolean enumNextInOrder(IdEnumeration enumObj, Context cx) {
-        Object v = ScriptableObject.getProperty(enumObj.iterator, ES6Iterator.NEXT_METHOD);
+        NativeArray array = enumObj.array;
+        if (array != null) {
+            if (enumObj.index >= array.getLength()) {
+                // elements added from now on aren't iterated
+                enumObj.index = Integer.MAX_VALUE;
+                return Boolean.FALSE;
+            }
+            int index = enumObj.index++;
+            Object value = array.getPlainElement(index);
+            if (value == Scriptable.NOT_FOUND) {
+                value = ScriptableObject.getProperty(array, index);
+                if (value == Scriptable.NOT_FOUND) {
+                    value = Undefined.instance;
+                }
+            }
+            enumObj.currentId = value;
+            return Boolean.TRUE;
+        }
+        Object v = enumObj.next;
         if (!(v instanceof Callable)) {
-            new Error(String.format("%s", v)).printStackTrace();
             throw notFunctionError(enumObj.iterator, ES6Iterator.NEXT_METHOD);
         }
         Callable f = (Callable) v;
@@ -2844,7 +2870,10 @@ public class ScriptRuntime {
             return Boolean.TRUE;
         }
         Object r = f.call(cx, scope, enumObj.iterator, emptyArgs);
-        Scriptable iteratorResult = toObject(cx, scope, r);
+        if (!(r instanceof Scriptable) || Undefined.isUndefined(r)) {
+            throw typeErrorById("msg.iterator.result.primitive", toString(r));
+        }
+        Scriptable iteratorResult = (Scriptable) r;
         Object done = ScriptableObject.getProperty(iteratorResult, ES6Iterator.DONE_PROPERTY);
         if (done != Scriptable.NOT_FOUND && toBoolean(done)) {
             return Boolean.FALSE;
@@ -2856,7 +2885,7 @@ public class ScriptRuntime {
 
     public static Object enumId(Object enumObj, Context cx) {
         IdEnumeration x = (IdEnumeration) enumObj;
-        if (x.iterator != null) {
+        if (x.iterator != null || x.array != null) {
             return x.currentId;
         }
         switch (x.enumType) {

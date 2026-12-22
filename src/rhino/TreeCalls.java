@@ -114,6 +114,7 @@ final class TreeCalls {
         private final String name;
         private final boolean optional;
         private final JavaSite site;
+        private final PropertySite property;
         private final JavaMethod.Site javaCall = new JavaMethod.Site();
 
         CallProperty(TreeNode object, String name, TreeNode[] args, boolean optional) {
@@ -122,6 +123,7 @@ final class TreeCalls {
             this.name = name;
             this.optional = optional;
             site = new JavaSite(name, true);
+            property = new PropertySite(name);
         }
 
         @Override
@@ -145,7 +147,7 @@ final class TreeCalls {
                 return JavaMethod.call(f, method, args, javaCall);
             }
             if (o instanceof ScriptableObject) {
-                Object target = ((ScriptableObject) o).getPlainProperty(f, name);
+                Object target = property.get(f, (ScriptableObject) o);
                 if (target instanceof JSFunction) {
                     int operation = ((JSFunction) target).getDescriptor().mathOperation;
                     return operation != 0 && NativeMath.argumentCount(operation) == args.length
@@ -371,6 +373,7 @@ final class TreeCalls {
                 }
             }
             Scriptable object = function.createObject(f.cx, f.scope);
+            ObjectSlotMap map = code.prepareInstance(object);
             f.putCallee(callee);
             Object result =
                     code.invoke(
@@ -380,6 +383,7 @@ final class TreeCalls {
                             object,
                             array,
                             function);
+            code.finishInstance(map);
             return result instanceof Scriptable ? result : object;
         }
     }

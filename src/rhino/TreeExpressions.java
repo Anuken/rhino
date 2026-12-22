@@ -481,6 +481,7 @@ final class TreeExpressions {
         final String name;
         private final boolean warn, isLength;
         private final JavaSite site;
+        private final PropertySite property;
 
         GetProperty(TreeNode object, String name, boolean warn) {
             this.object = object;
@@ -488,6 +489,7 @@ final class TreeExpressions {
             this.warn = warn;
             isLength = name.equals("length");
             site = new JavaSite(name, false);
+            property = new PropertySite(name);
         }
 
         @Override
@@ -507,7 +509,7 @@ final class TreeExpressions {
                 }
             }
             if (o instanceof ScriptableObject) {
-                Object value = ((ScriptableObject) o).getPlainProperty(f, name);
+                Object value = property.get(f, (ScriptableObject) o);
                 if (value != Scriptable.NOT_FOUND) {
                     return value;
                 }
@@ -577,12 +579,14 @@ final class TreeExpressions {
         private final TreeNode object, value;
         private final String name;
         private final JavaSite site;
+        private final PropertySite property;
 
         SetProperty(TreeNode object, String name, TreeNode value) {
             this.object = object;
             this.name = name;
             this.value = value;
             site = new JavaSite(name, false);
+            property = new PropertySite(name);
         }
 
         @Override
@@ -622,13 +626,19 @@ final class TreeExpressions {
                 return ScriptRuntime.setObjectProp(o, name, v, f.cx, f.scope);
             }
             o = toValue(f, o);
-            return set(f, o, name, value.eval(f), f.num);
+            return set(f, o, name, property, value.eval(f), f.num);
         }
 
         /** Sets a property of an object that isn't a Java object. */
-        static Object set(TreeFrame f, Object o, String name, Object v, double num) {
+        static Object set(
+                TreeFrame f,
+                Object o,
+                String name,
+                PropertySite property,
+                Object v,
+                double num) {
             if (o instanceof ScriptableObject
-                    && ((ScriptableObject) o).setPlainProperty(name, v, num)) {
+                    && property.set((ScriptableObject) o, v, num)) {
                 f.num = num;
                 return v;
             }
@@ -642,6 +652,7 @@ final class TreeExpressions {
         private final String name;
         private final int var;
         private final JavaSite site;
+        private final PropertySite property;
 
         UpdateProperty(TreeNode object, String name, int var, TreeNode value) {
             this.object = object;
@@ -649,6 +660,7 @@ final class TreeExpressions {
             this.var = var;
             this.value = value;
             site = new JavaSite(name, false);
+            property = new PropertySite(name);
         }
 
         @Override
@@ -684,13 +696,13 @@ final class TreeExpressions {
             }
             Object old = Scriptable.NOT_FOUND;
             if (o instanceof ScriptableObject) {
-                old = ((ScriptableObject) o).getPlainProperty(f, name);
+                old = property.get(f, (ScriptableObject) o);
             }
             if (old == Scriptable.NOT_FOUND) {
                 old = ScriptRuntime.getObjectProp(o, name, f.cx, f.scope);
             }
             f.setVar(var, old);
-            return SetProperty.set(f, o, name, value.eval(f), f.num);
+            return SetProperty.set(f, o, name, property, value.eval(f), f.num);
         }
     }
 
@@ -725,12 +737,14 @@ final class TreeExpressions {
         private final String name;
         private final int mask;
         private final JavaSite site;
+        private final PropertySite property;
 
         IncrementProperty(TreeNode object, String name, int mask) {
             this.object = object;
             this.name = name;
             this.mask = mask;
             site = new JavaSite(name, false);
+            property = new PropertySite(name);
         }
 
         @Override
@@ -749,11 +763,11 @@ final class TreeExpressions {
                 }
             } else if (o instanceof ScriptableObject) {
                 ScriptableObject object = (ScriptableObject) o;
-                Object value = object.getPlainProperty(f, name);
+                Object value = property.get(f, object);
                 if (isNumber(value)) {
                     double old = number(value, f.num);
                     double updated = (mask & Node.DECR_FLAG) == 0 ? old + 1 : old - 1;
-                    if (object.setPlainProperty(name, NUMBER, updated)) {
+                    if (property.set(object, NUMBER, updated)) {
                         f.num = (mask & Node.POST_FLAG) == 0 ? updated : old;
                         return NUMBER;
                     }
@@ -1331,6 +1345,8 @@ final class TreeExpressions {
         private final byte[] kinds;
         private final int spreadCount;
         private final int objectVar;
+        // of the object if it only has plain properties, or null
+        private final ObjectLayout layout;
 
         ObjectLiteral(
                 Object[] ids,
@@ -1345,6 +1361,38 @@ final class TreeExpressions {
             this.kinds = kinds;
             this.spreadCount = spreadCount;
             this.objectVar = objectVar;
+            layout = computed == null ? findLayout() : null;
+        }
+
+        private ObjectLayout findLayout() {
+            ObjectLayout result = ObjectLayout.EMPTY;
+            for (int i = 0; i < ids.length && result != null; i++) {
+                if (kinds[i] != VALUE
+                        || !(ids[i] instanceof String)
+                        || ids[i].equals(NativeObject.PROTO_PROPERTY)
+                        || ScriptRuntime.indexFromString((String) ids[i]) >= 0
+                        || result.indexOf((String) ids[i]) >= 0) {
+                    return null;
+                }
+                result = result.with((String) ids[i], true);
+            }
+            return result;
+        }
+
+        private Object createPlain(TreeFrame f, ScriptableObject object) {
+            int count = values.length;
+            ObjectSlotMap map = new ObjectSlotMap(layout, new Object[count == 0 ? 4 : count]);
+            for (int i = 0; i < count; i++) {
+                Object value = values[i].eval(f);
+                map.store(i, value, f.num);
+                if (value instanceof BaseFunction) {
+                    NewLiteralStorage.inferFunctionName(ids[i], value, 0);
+                }
+                f.vars[objectVar] = object;
+            }
+            // nothing else could add properties before
+            object.useObjectMap(map);
+            return object;
         }
 
         @Override
@@ -1353,6 +1401,9 @@ final class TreeExpressions {
             Scriptable object = cx.newObject(f.scope);
             // home object of methods
             f.vars[objectVar] = object;
+            if (layout != null && ScopeSlotMap.isSupported(cx)) {
+                return createPlain(f, (ScriptableObject) object);
+            }
             NewLiteralStorage storage;
             if (spreadCount > 0) {
                 storage = NewLiteralStorage.create(cx, ids.length - spreadCount, true);

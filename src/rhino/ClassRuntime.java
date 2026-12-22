@@ -238,6 +238,11 @@ final class ClassRuntime {
             throw ScriptRuntime.typeErrorById("msg.class.bad.object", ScriptRuntime.toString(key));
         }
         ScriptableObject so = (ScriptableObject) obj;
+        if (key instanceof String
+                && so.slotMap instanceof ObjectSlotMap
+                && ((ObjectSlotMap) so.slotMap).define(so, (String) key, value)) {
+            return;
+        }
         so.defineOwnProperty(cx, key, new ScriptableObject.DescriptorInfo(true, true, true, value));
     }
 

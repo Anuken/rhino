@@ -20,6 +20,9 @@ import rhino.lc.type.TypeInfo;
  * methods with the same signature.
  */
 public class InterfaceAdapter {
+    /** Implements interfaces without proxies where it can, or null. */
+    public static InterfaceFactory factory;
+
     private final Object proxyHelper;
 
     /**
@@ -76,6 +79,15 @@ public class InterfaceAdapter {
             }
             adapter = new InterfaceAdapter(cf, cl);
             cache.cacheInterfaceAdapter(cl, adapter);
+        }
+        InterfaceFactory factory = InterfaceAdapter.factory;
+        if (factory != null && object instanceof Callable) {
+            ScriptCallback callback = new ScriptCallback(cf, (Callable) object, topScope);
+            Object result = factory.create(cl, callback);
+            if (result != null) {
+                callback.setSelf(result);
+                return result;
+            }
         }
         return newInterfaceProxy(adapter.proxyHelper, cf, adapter, object, topScope);
     }

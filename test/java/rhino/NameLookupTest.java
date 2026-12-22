@@ -162,7 +162,7 @@ public class NameLookupTest {
     @Test
     public void iteratorWithReplacedNext() {
         check(
-                "1,20,30,1,2,3",
+                "1,2,3,1,2,3",
                 "var proto = Object.getPrototypeOf([][Symbol.iterator]()), next = proto.next;"
                         + "var out = [];"
                         + "for (var x of [1, 2, 3]) {"

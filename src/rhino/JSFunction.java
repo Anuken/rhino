@@ -240,15 +240,24 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
             return constructClass(cx, nt, s, args);
         }
 
+        TreeFunction tree = descriptor.getTree();
+        ObjectSlotMap map = null;
         // built-in constructors create their result themselves
         var thisObj =
                 homeObject == null && !ClassDescriptor.isBuiltIn(descriptor.getConstructor())
                         ? this.createObject(cx, s, nt)
                         : null;
 
+        if (tree != null && thisObj != null) {
+            map = tree.prepareInstance(thisObj);
+        }
+
         // Pass `this` in as new.target for now. This can change when
         // the public `construct` signature changes.
         var res = descriptor.getConstructor().execute(cx, this, nt, s, thisObj, args);
+        if (map != null) {
+            tree.finishInstance(map);
+        }
         if (res instanceof Scriptable) {
             thisObj = (Scriptable) res;
         }
@@ -265,8 +274,13 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
                     descriptor.getConstructor().execute(cx, this, nt, s, null, args));
         }
         Scriptable thisObj = createObject(cx, s, nt);
+        TreeFunction tree = descriptor.getTree();
+        ObjectSlotMap map = tree != null ? tree.prepareInstance(thisObj) : null;
         ClassRuntime.initializeInstance(cx, s, thisObj, this);
         var res = descriptor.getConstructor().execute(cx, this, nt, s, thisObj, args);
+        if (map != null) {
+            tree.finishInstance(map);
+        }
         return res instanceof Scriptable && !Undefined.isUndefined(res)
                 ? (Scriptable) res
                 : thisObj;

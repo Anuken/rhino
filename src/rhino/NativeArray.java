@@ -552,7 +552,43 @@ public class NativeArray extends ScriptableObject implements List {
     }
 
     private void createLengthProp() {
-        ScriptableObject.defineBuiltInProperty(this, DONTENUM | PERMANENT, LENGTH_DESCRIPTOR);
+        if (slotMap == EMPTY_SLOT_MAP) {
+            // most arrays never need slots
+            createMapLater();
+        } else {
+            defineBuiltInProperty(this, DONTENUM | PERMANENT, LENGTH_DESCRIPTOR);
+        }
+    }
+
+    @Override
+    SlotMap<Scriptable> initialMap() {
+        return new SingleEntrySlotMap<>(
+                new BuiltInSlot<>(LENGTH_DESCRIPTOR, DONTENUM | PERMANENT, this));
+    }
+
+    /** Returns whether length is the only property besides elements. */
+    boolean hasOnlyElements() {
+        return slotMap == null;
+    }
+
+    @Override
+    public boolean has(String name, Scriptable start) {
+        return slotMap == null ? name.equals("length") : super.has(name, start);
+    }
+
+    @Override
+    public boolean has(Symbol key, Scriptable start) {
+        return slotMap != null && super.has(key, start);
+    }
+
+    @Override
+    public Object get(String name, Scriptable start) {
+        return slotMap == null && !name.equals("length") ? NOT_FOUND : super.get(name, start);
+    }
+
+    @Override
+    public Object get(Symbol key, Scriptable start) {
+        return slotMap == null ? NOT_FOUND : super.get(key, start);
     }
 
     private static Object lengthGetter(NativeArray array, Scriptable start) {

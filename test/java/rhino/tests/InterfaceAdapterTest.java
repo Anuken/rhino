@@ -9,9 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import rhino.EvaluatorException;
+import rhino.InterfaceAdapter;
 import rhino.TopLevel;
 import rhino.Wrapper;
 import rhino.testutils.Utils;
@@ -248,5 +252,28 @@ public class InterfaceAdapterTest {
         String js =
                 "Packages.rhino.tests.InterfaceAdapterTest.receiveAddDefaultMethodWithExtendsInterface(() => 'ok');";
         testIt(js, "ok");
+    }
+
+    @Test
+    public void factory() {
+        InterfaceAdapter.factory =
+                (type, function) -> {
+                    if (type == Function.class) return (Function<Object, Object>) function::get;
+                    if (type == Predicate.class) return (Predicate<Object>) function::test;
+                    if (type == Comparator.class) {
+                        return (Comparator<Object>) (a, b) -> (int) function.number(a, b);
+                    }
+                    return null;
+                };
+        try {
+            testIt(
+                    "list.removeIf(function(e) { return this.negate && e != 'bar' });"
+                            + "list.add('a'); list.sort((a, b) => a < b ? -1.0 : 1);"
+                            + "var out = ''; list.forEach(e => { out += e }); out",
+                    "abar");
+            testIt("new java.util.HashMap().computeIfAbsent('a', k => k + 1)", "a1");
+        } finally {
+            InterfaceAdapter.factory = null;
+        }
     }
 }

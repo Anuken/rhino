@@ -24,7 +24,7 @@ final class DestructuringIterator {
     private DestructuringIterator(Context cx, VarScope scope, Object value) {
         this.cx = cx;
         this.scope = scope;
-        if (value instanceof NativeArray && hasDefaultIteration((NativeArray) value, scope)) {
+        if (NativeArrayIterator.isDefaultFor(value, scope)) {
             array = (Scriptable) value;
             iterator = null;
             next = null;
@@ -48,22 +48,6 @@ final class DestructuringIterator {
 
     static DestructuringIterator create(Context cx, VarScope scope, Object value) {
         return new DestructuringIterator(cx, scope, value);
-    }
-
-    /** Returns whether iterating an array would call the built-in array iterator. */
-    private static boolean hasDefaultIteration(NativeArray array, VarScope scope) {
-        Object iteratorFn = ScriptableObject.getProperty(array, SymbolKey.ITERATOR);
-        if (!(iteratorFn instanceof JSFunction)
-                || ((JSFunction) iteratorFn).getDescriptor() != NativeArray.VALUES_DESCRIPTOR) {
-            return false;
-        }
-        Object proto = NativeArrayIterator.getPrototype(scope);
-        if (!(proto instanceof Scriptable)) {
-            return false;
-        }
-        Object nextFn = ScriptableObject.getProperty((Scriptable) proto, ES6Iterator.NEXT_METHOD);
-        return nextFn instanceof JSFunction
-                && ((JSFunction) nextFn).getDescriptor() == NativeArrayIterator.NEXT_DESCRIPTOR;
     }
 
     /** Steps the iterator, returning its value, or undefined once it is done. */

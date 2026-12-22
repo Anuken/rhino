@@ -76,6 +76,11 @@ public class NativeMap extends ScriptableObject {
     }
 
     @Override
+    boolean hasPlainProperties() {
+        return getClass() == NativeMap.class;
+    }
+
+    @Override
     public String getClassName() {
         return CLASS_NAME;
     }

@@ -100,7 +100,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     public static final int CONST = PERMANENT | READONLY | UNINITIALIZED_CONST | STRICTLY_READONLY;
 
     /** The prototype of this object. */
-    private Scriptable prototypeObject;
+    Scriptable prototypeObject;
 
     /** The parent scope of this object. */
     private VarScope parentScopeObject;
@@ -608,7 +608,21 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     final Object getPlainProperty(TreeFrame f, String name) {
         ScriptableObject object = this;
         while (object.hasPlainProperties()) {
-            Slot<Scriptable> slot = object.getMap().query(name, 0);
+            SlotMap<Scriptable> map = object.slotMap;
+            Slot<Scriptable> slot = null;
+            if (map == null) {
+                if (!(object instanceof NativeArray) || name.equals("length")) {
+                    slot = object.getMap().query(name, 0);
+                }
+            } else if (map instanceof ObjectSlotMap) {
+                ObjectSlotMap objectMap = (ObjectSlotMap) map;
+                int index = objectMap.layout.indexOf(name);
+                if (index >= 0) {
+                    return objectMap.read(f, index);
+                }
+            } else {
+                slot = map.query(name, 0);
+            }
             if (slot != null) {
                 Object value = slot.read(f);
                 return slot.getClass() == StandardSlot.class
@@ -642,6 +656,18 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         }
         slot.store(value, num);
         return true;
+    }
+
+    /** Stores properties in an {@link ObjectSlotMap}. The object must have none yet. */
+    final void useObjectMap(ObjectSlotMap map) {
+        slotMap = map;
+    }
+
+    /** Stops using an {@link ObjectSlotMap}, which is only for objects that can be extended. */
+    private void replaceObjectMap() {
+        if (slotMap instanceof ObjectSlotMap) {
+            ((ObjectSlotMap) slotMap).replace(this);
+        }
     }
 
     @Override
@@ -2381,6 +2407,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     }
 
     public boolean preventExtensions() {
+        replaceObjectMap();
         isExtensible = false;
         return true;
     }
@@ -2396,6 +2423,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
      */
     @Override
     public void sealObject() {
+        replaceObjectMap();
         // We cannot initialize LazyLoadedCtor while holding the read lock, since they will mutate
         // the current object (case in point: NativeJavaTopPackage), which in turn would cause the
         // code
@@ -2943,6 +2971,11 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
      */
     private boolean putImpl(
             Object key, int index, Scriptable start, Object value, boolean isThrow) {
+        if (this == start && key instanceof String && slotMap instanceof ObjectSlotMap) {
+            if (((ObjectSlotMap) slotMap).put(this, (String) key, value)) {
+                return true;
+            }
+        }
         // This method is very hot (basically called on each assignment),
         // so we inline the extensible/sealed checks below.
         Slot<Scriptable> slot;
@@ -3030,6 +3063,10 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
             CompoundOperationMap<Scriptable> map, boolean getNonEnumerable, boolean getSymbols) {
         Object[] a;
         int externalLen = (externalData == null ? 0 : externalData.getArrayLength());
+        SlotMap<Scriptable> slots = getMap();
+        if (slots instanceof ObjectSlotMap && externalLen == 0) {
+            return ((ObjectSlotMap) slots).getNames(getNonEnumerable);
+        }
 
         if (externalLen == 0) {
             a = ScriptRuntime.emptyArgs;

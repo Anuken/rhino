@@ -118,6 +118,8 @@ tasks.withType(Test).configureEach{
     }
     if(name == 'testNoIndy') systemProperty 'rhino.indy', 'false'
     jvmArgs += ['--add-opens', 'java.base/java.util=ALL-UNNAMED', '--add-opens', 'java.base/java.lang=ALL-UNNAMED']
+    //some scripts of the Mozilla suite are nested deeply enough to overflow the default stack
+    jvmArgs += '-Xss4m'
 
     testLogging{
         exceptionFormat = 'full'

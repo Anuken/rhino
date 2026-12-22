@@ -83,6 +83,11 @@ public class NativeSet extends ScriptableObject {
     }
 
     @Override
+    boolean hasPlainProperties() {
+        return getClass() == NativeSet.class;
+    }
+
+    @Override
     public String getClassName() {
         return CLASS_NAME;
     }

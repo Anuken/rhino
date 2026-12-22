@@ -11,6 +11,8 @@ import rhino.ast.FunctionNode;
  * the bytecode of {@link InterpreterData} wherever possible, see {@link Context#treeDepthLimit}.
  */
 final class TreeFunction {
+    private static final int MAX_INSTANCE_SIZE = 32;
+
     final TreeStatement body;
 
     /** Number of variables and temporaries. */
@@ -27,6 +29,9 @@ final class TreeFunction {
 
     /** Whether arguments have to be collected to an array instead of being put into the frame. */
     boolean collectsArguments;
+
+    // number of properties that objects constructed by this function got
+    private int instanceSize = 4;
 
     private boolean hasRestArg, needsArgumentsObject;
     private boolean declaresFunctions;
@@ -51,6 +56,23 @@ final class TreeFunction {
             if (descriptor.getFunction(i).getFunctionType() == FunctionNode.FUNCTION_STATEMENT) {
                 declaresFunctions = true;
             }
+        }
+    }
+
+    /** Prepares an object that this code will construct. Returns null if it isn't a plain one. */
+    ObjectSlotMap prepareInstance(Scriptable object) {
+        if (object.getClass() != NativeObject.class) {
+            return null;
+        }
+        ObjectSlotMap map = new ObjectSlotMap(instanceSize);
+        ((NativeObject) object).useObjectMap(map);
+        return map;
+    }
+
+    /** Called with the result of {@link #prepareInstance} once the object is constructed. */
+    void finishInstance(ObjectSlotMap map) {
+        if (map != null && map.size() > instanceSize) {
+            instanceSize = Math.min(map.size(), MAX_INSTANCE_SIZE);
         }
     }
 

@@ -128,6 +128,7 @@ public class TopLevel extends ScopeObject {
     // associated values that LiveConnect needs for every wrapped Java object, cached once present
     private volatile ClassCache classCache;
     private volatile TypeInfoFactory typeInfoFactory;
+    volatile NativeArrayIterator.Defaults arrayIteration;
 
     /** Returns the associated {@link ClassCache}, or null if there is none yet. */
     ClassCache getClassCache() {

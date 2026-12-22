@@ -26,9 +26,75 @@ public final class NativeArrayIterator extends ES6Iterator {
 
     private ARRAY_ITERATOR_TYPE type;
 
+    /** The slots that decide how arrays with a prototype are iterated, while they are normal. */
+    static final class Defaults {
+        final Scriptable prototype;
+        final Slot<?> iterator, next;
+        final Object iteratorFunction, nextFunction;
+        final int version;
+
+        Defaults(Scriptable prototype, Slot<?> iterator, Slot<?> next, int version) {
+            this.prototype = prototype;
+            this.iterator = iterator;
+            this.next = next;
+            iteratorFunction = iterator.stored();
+            nextFunction = next.stored();
+            this.version = version;
+        }
+
+        boolean isValid(NativeArray array) {
+            return version == SlotMapOwner.bindingsVersion
+                    && prototype == array.prototypeObject
+                    && iterator.stored() == iteratorFunction
+                    && next.stored() == nextFunction;
+        }
+    }
+
     /** Returns %ArrayIteratorPrototype% of the realm of a scope. */
     static Object getPrototype(VarScope scope) {
         return ScriptableObject.getTopScopeValue(scope, ITERATOR_TAG);
+    }
+
+    /** Returns whether iterating a value would call the built-in iterator of an array. */
+    static boolean isDefaultFor(Object value, VarScope scope) {
+        if (!(value instanceof NativeArray)) {
+            return false;
+        }
+        NativeArray array = (NativeArray) value;
+        TopLevel top = ScriptableObject.getTopLevelScope(scope);
+        if (array.hasOnlyElements()) {
+            Defaults defaults = top.arrayIteration;
+            if (defaults != null && defaults.isValid(array)) {
+                return true;
+            }
+        }
+        Object iteratorFn = ScriptableObject.getProperty(array, SymbolKey.ITERATOR);
+        if (!(iteratorFn instanceof JSFunction)
+                || ((JSFunction) iteratorFn).getDescriptor() != NativeArray.VALUES_DESCRIPTOR) {
+            return false;
+        }
+        Object proto = top.getAssociatedValue(ITERATOR_TAG);
+        if (!(proto instanceof ScriptableObject)) {
+            return false;
+        }
+        Object nextFn = ScriptableObject.getProperty((Scriptable) proto, NEXT_METHOD);
+        if (!(nextFn instanceof JSFunction)
+                || ((JSFunction) nextFn).getDescriptor() != NEXT_DESCRIPTOR) {
+            return false;
+        }
+        if (array.prototypeObject instanceof NativeArray) {
+            Slot<?> iterator = ((NativeArray) array.prototypeObject).watch(SymbolKey.ITERATOR);
+            Slot<?> next = ((ScriptableObject) proto).watch(NEXT_METHOD);
+            if (iterator != null && next != null) {
+                top.arrayIteration =
+                        new Defaults(
+                                array.prototypeObject,
+                                iterator,
+                                next,
+                                SlotMapOwner.bindingsVersion);
+            }
+        }
+        return true;
     }
 
     static void init(Context cx, VarScope scope, boolean sealed) {

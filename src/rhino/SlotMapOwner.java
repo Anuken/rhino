@@ -321,7 +321,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      * different data structure depending on the size of the object. It is null until something
      * needs it if {@link #initialMap} creates it.
      */
-    private SlotMap<T> slotMap;
+    SlotMap<T> slotMap;
     private boolean watched;
 
     protected SlotMapOwner() {
@@ -421,9 +421,9 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      * Returns the slot of a property of this object itself or null, which is what it will be until
      * {@link #bindingsVersion} changes.
      */
-    final Slot<T> watch(String name) {
+    final Slot<T> watch(Object key) {
         watched = true;
-        return getMap().query(name, 0);
+        return getMap().query(key, 0);
     }
 
     final void setMap(SlotMap<T> newMap) {
@@ -473,6 +473,10 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      */
     @Override
     public boolean has(String name, T start) {
+        SlotMap<T> map = slotMap;
+        if (map instanceof ObjectSlotMap) {
+            return ((ObjectSlotMap) map).layout.indexOf(name) >= 0;
+        }
         return null != query(getMap(), name);
     }
 
@@ -505,6 +509,10 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      */
     @Override
     public Object get(String name, T start) {
+        SlotMap<T> map = slotMap;
+        if (map instanceof ObjectSlotMap) {
+            return ((ObjectSlotMap) map).get(name);
+        }
         var slot = query(getMap(), name);
         if (slot == null) {
             return Scriptable.NOT_FOUND;
