@@ -4,6 +4,7 @@
 
 package rhino;
 
+import java.math.BigInteger;
 import java.util.Map;
 
 /**
@@ -188,7 +189,8 @@ abstract class TreeStatement {
         @Override
         TreeStatement exec(TreeFrame f) {
             Object v = value.eval(f);
-            if (TreeNode.isNumber(v)) {
+            // some functions return other types, like Long
+            if (TreeNode.isNumber(v) || v instanceof Number && !(v instanceof BigInteger)) {
                 double d = TreeNode.number(v, f.num);
                 int i = (int) d;
                 if (i == d) {

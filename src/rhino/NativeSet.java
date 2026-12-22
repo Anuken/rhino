@@ -195,9 +195,10 @@ public class NativeSet extends ScriptableObject {
         }
         final Function f = (Function) arg1;
 
+        RepeatedCall callback = new RepeatedCall(cx, f, scope);
         for (Hashtable.Entry entry : entries) {
             final Hashtable.Entry e = entry;
-            f.call(cx, scope, arg2, new Object[] {e.value, e.value, this});
+            callback.call(arg2, e.value, e.value, this);
         }
         return Undefined.instance;
     }

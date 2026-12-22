@@ -3070,6 +3070,15 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         return slot.setValue(value, this, start);
     }
 
+    /** Returns false if {@link #getIds()} is known to be empty, without listing them. */
+    boolean mayHaveIds() {
+        return !hasPlainProperties()
+                || externalData != null
+                || slotMap == null
+                || slotMap.getClass() != EmbeddedSlotMap.class
+                || ((EmbeddedSlotMap<Scriptable>) slotMap).hasEnumerable();
+    }
+
     @Override
     Object[] getIds(
             CompoundOperationMap<Scriptable> map, boolean getNonEnumerable, boolean getSymbols) {

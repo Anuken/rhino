@@ -222,6 +222,7 @@ public class NativeMap extends ScriptableObject {
         final Callable f = (Callable) arg1;
 
         boolean isStrict = cx.isStrictMode();
+        RepeatedCall callback = new RepeatedCall(cx, f, scope);
         for (Hashtable.Entry entry : entries) {
             // Per spec must convert every time so that primitives are always regenerated...
             Scriptable thisObj = ScriptRuntime.toObjectOrNull(cx, arg2, scope);
@@ -234,7 +235,7 @@ public class NativeMap extends ScriptableObject {
             }
 
             final Hashtable.Entry e = entry;
-            f.call(cx, scope, thisObj, new Object[] {e.value, e.key, this});
+            callback.call(thisObj, e.value, e.key, this);
         }
         return Undefined.instance;
     }

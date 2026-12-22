@@ -15,7 +15,10 @@ import java.util.List;
 /** Used to store the support structures for a literal object (or array) being built. */
 public abstract class NewLiteralStorage {
     protected Object[] keys;
+
+    /** -1 for getters and +1 for setters, or null if there are none. */
     protected int[] getterSetters;
+
     protected Object[] values;
     protected int index = 0;
 
@@ -32,7 +35,6 @@ public abstract class NewLiteralStorage {
             this.keys = createKeys ? new Object[length] : null;
             l = length;
         }
-        this.getterSetters = new int[l];
         this.values = new Object[l];
     }
 
@@ -43,13 +45,20 @@ public abstract class NewLiteralStorage {
     }
 
     public void pushGetter(Object value) {
-        getterSetters[index] = -1;
+        setKind(index, -1);
         pushValue(value);
     }
 
     public void pushSetter(Object value) {
-        getterSetters[index] = +1;
+        setKind(index, +1);
         pushValue(value);
+    }
+
+    private void setKind(int index, int kind) {
+        if (getterSetters == null) {
+            getterSetters = new int[values.length];
+        }
+        getterSetters[index] = kind;
     }
 
     public void pushKey(Object key) {
@@ -69,12 +78,12 @@ public abstract class NewLiteralStorage {
     }
 
     public void setGetterAt(int idx, Object value) {
-        getterSetters[idx] = -1;
+        setKind(idx, -1);
         values[idx] = value;
     }
 
     public void setSetterAt(int idx, Object value) {
-        getterSetters[idx] = +1;
+        setKind(idx, +1);
         values[idx] = value;
     }
 
@@ -102,7 +111,6 @@ public abstract class NewLiteralStorage {
         if (NativeArrayIterator.isDefaultFor(source, scope)) {
             Object[] elements = ScriptRuntime.getArrayElements(cx, (Scriptable) source);
             int newLen = values.length + elements.length;
-            getterSetters = Arrays.copyOf(getterSetters, newLen);
             values = Arrays.copyOf(values, newLen);
             System.arraycopy(elements, 0, values, index, elements.length);
             index += elements.length;
@@ -121,7 +129,6 @@ public abstract class NewLiteralStorage {
 
         int spreadSize = spreadValues.size();
         int newLen = values.length + spreadSize;
-        getterSetters = Arrays.copyOf(getterSetters, newLen);
         values = Arrays.copyOf(values, newLen);
 
         for (Object value : spreadValues) {
@@ -146,7 +153,9 @@ public abstract class NewLiteralStorage {
             // Resize all the arrays
             int newLen = values.length + ids.length;
             keys = Arrays.copyOf(keys, newLen);
-            getterSetters = Arrays.copyOf(getterSetters, newLen);
+            if (getterSetters != null) {
+                getterSetters = Arrays.copyOf(getterSetters, newLen);
+            }
             values = Arrays.copyOf(values, newLen);
 
             // getIds() can only return a string, int or a symbol

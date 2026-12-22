@@ -404,7 +404,7 @@ class Block {
                 int index = 0;
                 Node child = n.getFirstChild();
                 while (child != null || keys != null && index < keys.length) {
-                    if (keys != null && index < keys.length && keys[index] instanceof Node) {
+                    if (keys != null && index < keys.length && isComputedKey(keys[index])) {
                         lookForVariableAccess(fn, (Node) keys[index]);
                     }
                     index++;
@@ -425,6 +425,11 @@ class Block {
         return n.getType() == Token.OBJECTLIT || n.getType() == Token.OBJECT_REST
                 ? (Object[]) n.getProp(Node.OBJECT_IDS_PROP)
                 : null;
+    }
+
+    /** Whether a key is an expression. Spreads are listed as keys too, but are also children. */
+    static boolean isComputedKey(Object key) {
+        return key instanceof Node && ((Node) key).getType() != Token.DOTDOTDOT;
     }
 
     /*
@@ -604,7 +609,7 @@ class Block {
         Object[] keys = objectKeys(n);
         if (keys != null) {
             for (Object key : keys) {
-                if (key instanceof Node) {
+                if (isComputedKey(key)) {
                     result |= findDefPoints(fn, (Node) key, varTypes);
                 }
             }

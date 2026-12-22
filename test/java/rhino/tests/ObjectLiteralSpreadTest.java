@@ -111,7 +111,7 @@ public class ObjectLiteralSpreadTest {
     @Test
     public void testObjectSpreadNonObjects() {
         String script =
-                "var result = { ...1, ...false, ...Symbol.match };\n"
+                "var result = { ...1, ...2.5, ...false, ...Symbol.match };\n"
                         + "Object.keys(result).length";
         Utils.assertWithAllModes_ES6(0, script);
     }
@@ -130,5 +130,13 @@ public class ObjectLiteralSpreadTest {
                 "var result = { ...'abc' };\n"
                         + "result[0] + result[1] + result[2] + ':' + Object.keys(result).length";
         Utils.assertWithAllModes_ES6("abc:3", script);
+    }
+
+    @Test
+    public void testObjectSpreadOfNumbersInFunction() {
+        String script =
+                "(function(){ var result = {a: 1, ...[2, 3], ['b' + 1]: 4}; "
+                        + "return JSON.stringify(result); })()";
+        Utils.assertWithAllModes_ES6("{\"0\":2,\"1\":3,\"a\":1,\"b1\":4}", script);
     }
 }

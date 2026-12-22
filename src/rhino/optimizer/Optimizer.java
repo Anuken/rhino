@@ -411,7 +411,7 @@ class Optimizer {
                     Object[] keys = Block.objectKeys(n);
                     if (keys != null) {
                         for (int i = 0; i < keys.length; i++) {
-                            if (keys[i] instanceof Node) {
+                            if (Block.isComputedKey(keys[i])) {
                                 keys[i] = rewriteAsObject((Node) keys[i]);
                             }
                         }

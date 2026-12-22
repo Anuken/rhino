@@ -2937,9 +2937,11 @@ public class ScriptRuntime {
     private static void enumChangeObject(IdEnumeration x) {
         Object[] ids = null;
         while (x.obj != null) {
-            ids = x.obj.getIds();
-            if (ids.length != 0) {
-                break;
+            if (!(x.obj instanceof ScriptableObject) || ((ScriptableObject) x.obj).mayHaveIds()) {
+                ids = x.obj.getIds();
+                if (ids.length != 0) {
+                    break;
+                }
             }
             x.obj = x.obj.getPrototype();
         }
@@ -5631,7 +5633,7 @@ public class ScriptRuntime {
             skipCount = skipIndices.length;
         }
         int length = count + skipCount;
-        if (length > 1 && skipCount * SKIP_DENSITY < length) {
+        if (length > 0 && skipCount * SKIP_DENSITY < length) {
             // If not too sparse, create whole array for constructor
             Object[] sparse;
             if (skipCount == 0) {

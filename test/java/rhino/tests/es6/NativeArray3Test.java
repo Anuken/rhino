@@ -5,6 +5,7 @@
 package rhino.tests.es6;
 
 import org.junit.jupiter.api.Test;
+import rhino.Undefined;
 import rhino.testutils.Utils;
 
 /** Tests for NativeArray support. */
@@ -53,5 +54,41 @@ public class NativeArray3Test {
                         + "res;";
 
         Utils.assertWithAllModes_ES6("false - true - false", code);
+    }
+
+    @Test
+    public void switchOnIndex() {
+        final String script =
+                "function f(x) {\n"
+                        + "  switch (['a', 'b'].indexOf(x)) { case 0: return 'A'; case 1: return 'B'; }\n"
+                        + "  return 'none';\n"
+                        + "}\n"
+                        + "f('a') + f('b') + f('c')";
+        Utils.assertWithAllModes_ES6("ABnone", script);
+    }
+
+    @Test
+    public void popHole() {
+        Utils.assertWithAllModes_ES6(Undefined.instance, "[1, , ].pop(); [, ].pop()");
+    }
+
+    /** What arrays inherit is only looked up again after it changed. */
+    @Test
+    public void changedDefaults() {
+        final String script =
+                "class A extends Array {}\n"
+                        + "function test() {\n"
+                        + "  return ([1].slice(0) instanceof A) + ' ' + [].concat([1, 2, 3]).length + ';';\n"
+                        + "}\n"
+                        + "let result = test(), proto = Array.prototype, species = Symbol.species;\n"
+                        + "proto.constructor = A; result += test(); proto.constructor = Array;\n"
+                        + "result += test();\n"
+                        + "let old = Object.getOwnPropertyDescriptor(Array, species);\n"
+                        + "Object.defineProperty(Array, species, {get: () => A}); result += test();\n"
+                        + "Object.defineProperty(Array, species, old); result += test();\n"
+                        + "Object.prototype[Symbol.isConcatSpreadable] = false; result += test();\n"
+                        + "result";
+        Utils.assertWithAllModes_ES6(
+                "false 3;true 3;false 3;true 3;false 3;false 2;", script);
     }
 }

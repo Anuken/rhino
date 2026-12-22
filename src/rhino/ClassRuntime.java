@@ -271,7 +271,7 @@ final class ClassRuntime {
     static Object superCall(
             Context cx, VarScope scope, Object f, Object newTarget, Object args, Object thisValue) {
         JSFunction fn = (JSFunction) f;
-        Object[] argArray = ScriptRuntime.getArrayElements(cx, (Scriptable) args);
+        Object[] argArray = NativeArray.takeArguments(cx, args);
         Scriptable result = constructSuper(cx, scope, fn.getPrototype(), newTarget, argArray);
         if (!Undefined.isUndefined(thisValue)) {
             throw ScriptRuntime.constructError(

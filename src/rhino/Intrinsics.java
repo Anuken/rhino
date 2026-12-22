@@ -251,10 +251,6 @@ public final class Intrinsics {
         return value == null || Undefined.isUndefined(value);
     }
 
-    private static Object[] arguments(Context cx, Object array) {
-        return ScriptRuntime.getArrayElements(cx, (Scriptable) array);
-    }
-
     private static Object callSpread(
             Context cx, VarScope scope, Object fn, Object thisObj, Object args, int flags) {
         if ((flags & OPTIONAL_CALLEE) != 0 && isNullish(fn)) {
@@ -263,7 +259,7 @@ public final class Intrinsics {
         if (!(fn instanceof Callable)) {
             throw ScriptRuntime.notFunctionError(fn);
         }
-        return ((Callable) fn).call(cx, scope, thisObj, arguments(cx, args));
+        return ((Callable) fn).call(cx, scope, thisObj, NativeArray.takeArguments(cx, args));
     }
 
     private static Object callMethodSpread(
@@ -278,13 +274,13 @@ public final class Intrinsics {
         if (method == null || ((flags & OPTIONAL_CALLEE) != 0 && isNullish(method.getResult()))) {
             return Undefined.instance;
         }
-        return method.call(cx, scope, arguments(cx, args));
+        return method.call(cx, scope, NativeArray.takeArguments(cx, args));
     }
 
     private static Object newSpread(Context cx, VarScope scope, Object ctor, Object args) {
         if (!(ctor instanceof Constructable)) {
             throw ScriptRuntime.notFunctionError(ctor);
         }
-        return ((Constructable) ctor).construct(cx, scope, arguments(cx, args));
+        return ((Constructable) ctor).construct(cx, scope, NativeArray.takeArguments(cx, args));
     }
 }

@@ -603,13 +603,13 @@ final class TreeExpressions {
                 }
             }
             if (o instanceof ScriptableObject) {
-                Object value = property.get(f, (ScriptableObject) o);
-                if (value != NOT_FOUND) {
-                    return value;
-                }
                 if (isLength && o.getClass() == NativeArray.class) {
                     f.num = ((NativeArray) o).getLength();
                     return NUMBER;
+                }
+                Object value = property.get(f, (ScriptableObject) o);
+                if (value != NOT_FOUND) {
+                    return value;
                 }
             } else if (isLength && o != null) {
                 if (o == JAVA && f.javaClass.componentType != null) {
@@ -759,7 +759,11 @@ final class TreeExpressions {
                 double num) {
             if (o instanceof ScriptableObject
                     && (property.set((ScriptableObject) o, v, num)
-                            || property.callSetter(f, (ScriptableObject) o, v, num))) {
+                            || property.callSetter(f, (ScriptableObject) o, v, num)
+                            || v == NUMBER
+                                    && o instanceof NativeArray
+                                    && name.equals("length")
+                                    && ((NativeArray) o).setPlainLength(num))) {
                 f.num = num;
                 return v;
             }
@@ -943,12 +947,25 @@ final class TreeExpressions {
             return get(f, elements, type.wrap(f.topLevel(), array), i, iNum);
         }
 
+        /** Returns the index if this is an index of an array, or -1. */
+        private static int arrayIndex(Object o, String name) {
+            if (o.getClass() != NativeArray.class || name.isEmpty() || name.charAt(0) > '9') {
+                return -1;
+            }
+            long index = ScriptRuntime.indexFromString(name);
+            return index <= Integer.MAX_VALUE ? (int) index : -1;
+        }
+
         static Object get(TreeFrame f, JavaElements elements, Object o, Object i, double iNum) {
             if (i != NUMBER) {
                 if (i instanceof CharSequence && o instanceof ScriptableObject) {
                     // names that are indexes aren't found
                     i = i.toString();
-                    Object value = ((ScriptableObject) o).getPlainProperty(f, (String) i);
+                    int index = arrayIndex(o, (String) i);
+                    Object value =
+                            index >= 0
+                                    ? ((NativeArray) o).getPlainElement(index)
+                                    : ((ScriptableObject) o).getPlainProperty(f, (String) i);
                     if (value != NOT_FOUND) {
                         return value;
                     }
@@ -976,7 +993,13 @@ final class TreeExpressions {
             if (i != NUMBER) {
                 if (i instanceof CharSequence && o instanceof ScriptableObject) {
                     i = i.toString();
-                    if (((ScriptableObject) o).setPlainProperty((String) i, value, num)) {
+                    int index = arrayIndex(o, (String) i);
+                    if (index >= 0) {
+                        value = box(value, num);
+                    }
+                    if (index >= 0
+                            ? ((NativeArray) o).setPlainElement(index, value)
+                            : ((ScriptableObject) o).setPlainProperty((String) i, value, num)) {
                         f.num = num;
                         return value;
                     }

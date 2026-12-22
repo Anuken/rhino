@@ -242,6 +242,15 @@ public class NativeArray extends ScriptableObject implements List {
         return new DescriptorInfo(res, DONTENUM | READONLY, true);
     }
 
+    /** Returns the elements of an array literal of arguments, which nothing else uses. */
+    static Object[] takeArguments(Context cx, Object array) {
+        NativeArray arguments = (NativeArray) array;
+        Object[] elements = arguments.dense;
+        return arguments.denseOnly && elements != null && elements.length == arguments.length
+                ? elements
+                : ScriptRuntime.getArrayElements(cx, arguments);
+    }
+
     /** Returns an element if no code is needed to get it, or otherwise NOT_FOUND. */
     Object getPlainElement(int index) {
         Object[] dense = this.dense;
@@ -416,6 +425,26 @@ public class NativeArray extends ScriptableObject implements List {
         } else {
             compoundOp.compute(this, null, index, ScriptableObject::checkSlotRemoval);
         }
+    }
+
+    @Override
+    boolean mayHaveIds() {
+        return length > 0 || super.mayHaveIds();
+    }
+
+    @Override
+    public Object[] getIds() {
+        if (!hasOnlyElements() || dense == null || !denseOnly) {
+            return super.getIds();
+        }
+        int count = 0;
+        Object[] ids = new Object[(int) Math.min(dense.length, length)];
+        for (int i = 0; i < ids.length; i++) {
+            if (dense[i] != NOT_FOUND) {
+                ids[count++] = Integer.valueOf(i);
+            }
+        }
+        return count == ids.length ? ids : Arrays.copyOf(ids, count);
     }
 
     @Override
@@ -811,6 +840,36 @@ public class NativeArray extends ScriptableObject implements List {
         return denseOnly;
     }
 
+    /** Sets the length of an array without properties, or returns false if it isn't as simple. */
+    boolean setPlainLength(double newLength) {
+        long value = (long) newLength;
+        return slotMap == null
+                && value == newLength
+                && value >= 0
+                && (lengthAttr & READONLY) == 0
+                && !isSealed()
+                && hasPlainProperties()
+                && setDenseLength(value);
+    }
+
+    private boolean setDenseLength(long newLength) {
+        if (!denseOnly) {
+            return false;
+        }
+        if (newLength < length) {
+            // downcast okay because denseOnly
+            Arrays.fill(dense, (int) newLength, dense.length, NOT_FOUND);
+        } else if (newLength > length
+                && !(newLength < MAX_PRE_GROW_SIZE
+                        && newLength < (length * GROW_FACTOR)
+                        && ensureCapacity((int) newLength))) {
+            return false;
+        }
+        length = newLength;
+        modCount++;
+        return true;
+    }
+
     private boolean setLength(CompoundOperationMap<Scriptable> compoundOp, double d) {
         /* XXX do we satisfy this?
          * 15.4.5.1 [[Put]](P, V):
@@ -829,23 +888,10 @@ public class NativeArray extends ScriptableObject implements List {
             throw ScriptRuntime.rangeError(msg);
         }
 
-        if (denseOnly) {
-            if (longVal < length) {
-                // downcast okay because denseOnly
-                Arrays.fill(dense, (int) longVal, dense.length, NOT_FOUND);
-                length = longVal;
-                modCount++;
-                return true;
-            } else if (longVal < MAX_PRE_GROW_SIZE
-                    && longVal < (length * GROW_FACTOR)
-                    && ensureCapacity((int) longVal)) {
-                length = longVal;
-                modCount++;
-                return true;
-            } else {
-                denseOnly = false;
-            }
+        if (setDenseLength(longVal)) {
+            return true;
         }
+        denseOnly = false;
         if (longVal < length) {
             // remove all properties between longVal and length
             if (length - longVal > 0x1000) {
@@ -919,6 +965,9 @@ public class NativeArray extends ScriptableObject implements List {
 
     private static Object setLengthProperty(Context cx, Scriptable target, long length) {
         Object len = ScriptRuntime.wrapNumber((double) length);
+        if (target instanceof NativeArray && ((NativeArray) target).setPlainLength(length)) {
+            return len;
+        }
         ScriptableObject.putProperty(target, "length", len);
         return len;
     }
@@ -1259,7 +1308,7 @@ public class NativeArray extends ScriptableObject implements List {
                 na.modCount++;
                 result = na.dense[(int) na.length];
                 na.dense[(int) na.length] = NOT_FOUND;
-                return result;
+                return result == NOT_FOUND ? getElem(cx, o, na.length) : result;
             }
         }
         long length = getLengthProperty(cx, o);
@@ -1430,9 +1479,7 @@ public class NativeArray extends ScriptableObject implements List {
                 Object[] copy = new Object[intLen];
                 System.arraycopy(na.dense, (int) begin, copy, 0, intLen);
                 nar.dense = copy;
-                try (var map = nar.startCompoundOp(true)) {
-                    nar.setLength(map, intLen);
-                }
+                setLengthProperty(cx, nar, intLen);
             } else {
                 for (long last = begin; last != end; last++) {
                     Object temp = getRawElem(o, last);
@@ -1494,6 +1541,10 @@ public class NativeArray extends ScriptableObject implements List {
     }
 
     private static boolean isConcatSpreadable(Context cx, VarScope scope, Object val) {
+        if (ArrayDefaults.applyTo(val, scope)) {
+            return true;
+        }
+
         // First, look for the new @@isConcatSpreadable test as per ECMAScript 6 and up
         if (val instanceof Scriptable) {
             final Object spreadable =
@@ -1965,13 +2016,13 @@ public class NativeArray extends ScriptableObject implements List {
 
         Scriptable result = ArrayLikeAbstractOperations.arraySpeciesCreate(cx, s, o, 0);
         long j = 0;
+        RepeatedCall callback = new RepeatedCall(cx, cbf, parent);
         for (long i = 0; i < length; i++) {
             Object elem = getRawElem(o, i);
             if (elem == Scriptable.NOT_FOUND) {
                 continue;
             }
-            Object[] innerArgs = new Object[] {elem, Long.valueOf(i), o};
-            Object mapCall = cbf.call(cx, parent, thisArg, innerArgs);
+            Object mapCall = callback.callWithElement(thisArg, elem, i, o);
             if (js_isArray(mapCall)) {
                 Scriptable arr = (Scriptable) mapCall;
                 long arrLength = getLengthProperty(cx, arr);

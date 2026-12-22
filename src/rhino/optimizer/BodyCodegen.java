@@ -3386,7 +3386,7 @@ class BodyCodegen {
      * Returns a local for the scope of a try block. An outer finally block can return to code in
      * inner try blocks, so the locals of those have to be initialized before the outermost one.
      */
-    private int enterGeneratorTry(Node node) {
+    private int enterTry(Node node) {
         if (tryDepth == 0) {
             tryScopeLocals = new int[countNestedTries(node)];
             for (int i = 0; i < tryScopeLocals.length; i++) {
@@ -3398,7 +3398,7 @@ class BodyCodegen {
         return tryScopeLocals[tryDepth++];
     }
 
-    private void exitGeneratorTry() {
+    private void exitTry() {
         if (--tryDepth == 0) {
             for (int local : tryScopeLocals) {
                 releaseWordLocal(local);
@@ -3406,12 +3406,15 @@ class BodyCodegen {
         }
     }
 
+    /** Returns how deep try blocks can nest, where returns in them run copies of finally blocks. */
     private static int countNestedTries(Node node) {
-        int count = 0;
+        boolean isTry = node.getType() == Token.TRY;
+        int count = isTry ? 1 : 0;
         for (Node child = node.getFirstChild(); child != null; child = child.getNext()) {
-            count = Math.max(count, countNestedTries(child));
+            int nested = countNestedTries(child);
+            count = isTry ? count + nested : Math.max(count, nested);
         }
-        return node.getType() == Token.TRY ? count + 1 : count;
+        return count;
     }
 
     private void visitTryCatchFinally(Jump node, Node child) {
@@ -3427,7 +3430,7 @@ class BodyCodegen {
         // XXX OPT Maybe instead do syntactic transforms to associate
         // each 'with' with a try/finally block that does the exitwith.
 
-        int savedVariableObject = isGenerator ? enterGeneratorTry(node) : getNewWordLocal();
+        int savedVariableObject = enterTry(node);
         cfw.addALoad(variableObjectLocal);
         cfw.addAStore(savedVariableObject);
 
@@ -3572,11 +3575,7 @@ class BodyCodegen {
                         startLabel, finallyLabel, finallyHandler, null); // catch any
             }
         }
-        if (isGenerator) {
-            exitGeneratorTry();
-        } else {
-            releaseWordLocal(savedVariableObject);
-        }
+        exitTry();
         cfw.markLabel(realEnd);
 
         exceptionManager.popExceptionInfo();

@@ -71,6 +71,16 @@ public class EmbeddedSlotMap<T extends PropHolder<T>> implements SlotMap<T> {
         }
     }
 
+    /** Returns whether any of the slots is enumerable. */
+    final boolean hasEnumerable() {
+        for (Slot<T> slot = firstAdded; slot != null; slot = slot.orderedNext) {
+            if ((slot.getAttributes() & ScriptableObject.DONTENUM) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public int size() {
         return count;

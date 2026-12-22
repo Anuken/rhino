@@ -133,6 +133,7 @@ public class TopLevel extends ScopeObject {
     private volatile ClassCache classCache;
     private volatile TypeInfoFactory typeInfoFactory;
     volatile NativeArrayIterator.Defaults arrayIteration;
+    volatile ArrayDefaults arrayDefaults;
 
     /** Returns the associated {@link ClassCache}, or null if there is none yet. */
     ClassCache getClassCache() {

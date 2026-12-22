@@ -112,13 +112,7 @@ public class ArrayLikeAbstractOperations {
                                 || operation == IterativeOperation.FIND_LAST_INDEX)
                         ? -1
                         : +1;
-        // code that can't see its array of arguments doesn't need another one for each call
-        TreeFunction tree =
-                f instanceof JSFunction ? ((JSFunction) f).getDescriptor().getTree() : null;
-        Object[] sharedArgs =
-                tree != null && !tree.collectsArguments
-                        ? new Object[Math.min(tree.paramCount, 3)]
-                        : null;
+        RepeatedCall callback = new RepeatedCall(cx, f, parent);
         for (long i = start; i != end; i += increment) {
             Object elem = getRawElem((Scriptable) o, i);
             if (elem == NOT_FOUND) {
@@ -131,17 +125,7 @@ public class ArrayLikeAbstractOperations {
                     continue;
                 }
             }
-            Object[] innerArgs = sharedArgs == null ? new Object[3] : sharedArgs;
-            if (innerArgs.length > 0) {
-                innerArgs[0] = elem;
-            }
-            if (innerArgs.length > 1) {
-                innerArgs[1] = Long.valueOf(i);
-            }
-            if (innerArgs.length > 2) {
-                innerArgs[2] = o;
-            }
-            Object result = f.call(cx, parent, thisArg, innerArgs);
+            Object result = callback.callWithElement(thisArg, elem, i, o);
             switch (operation) {
                 case EVERY:
                     if (!ScriptRuntime.toBoolean(result)) return Boolean.FALSE;
@@ -186,7 +170,7 @@ public class ArrayLikeAbstractOperations {
     }
 
     static Scriptable arraySpeciesCreate(Context cx, VarScope scope, Object o, int length) {
-        if (o instanceof NativeArray) {
+        if (o instanceof NativeArray && !ArrayDefaults.applyTo(o, scope)) {
             Object c = ScriptableObject.getProperty((Scriptable) o, "constructor");
             if (c instanceof Function f && f.isConstructor()) {
                 VarScope ctorScope = ScriptableObject.getTopLevelScope(f.getDeclarationScope());
@@ -341,13 +325,11 @@ public class ArrayLikeAbstractOperations {
         var compareFunc = ScriptRuntime.getValueAndThis(args[0], cx);
         Callable compare = compareFunc.getCallable();
         Object compareThis = compareFunc.getThis();
-        final Object[] cmpBuf = new Object[2]; // Buffer for cmp arguments
+        RepeatedCall call = new RepeatedCall(cx, compare, scope);
         return new ElementComparator(
                 (x, y) -> {
                     // This comparator is invoked only for non-undefined objects
-                    cmpBuf[0] = x;
-                    cmpBuf[1] = y;
-                    Object ret = compare.call(cx, scope, compareThis, cmpBuf);
+                    Object ret = call.call(compareThis, x, y);
                     double d = ScriptRuntime.toNumber(ret);
                     int cmp = Double.compare(d, 0);
                     if (cmp < 0) {
