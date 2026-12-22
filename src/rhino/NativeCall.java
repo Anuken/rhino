@@ -103,7 +103,7 @@ public final class NativeCall extends DeclarationScope {
         Object[] values = layout.initialValues.clone();
         Object[] args = originalArgs;
         int paramCount = function.getParamCount();
-        System.arraycopy(args, 0, values, 0, Math.min(args.length, paramCount));
+        TreeFunction.copyArguments(args, values, paramCount);
         if (argsHasRest) {
             Object[] rest = ScriptRuntime.emptyArgs;
             if (args.length > paramCount) {

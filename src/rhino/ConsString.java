@@ -48,36 +48,54 @@ public class ConsString implements CharSequence {
 
     private synchronized String flatten() {
         if (!isFlat) {
-            final char[] chars = new char[length];
-            int charPos = length;
-
-            ArrayDeque<CharSequence> stack = new ArrayDeque<>();
-            stack.addFirst(left);
-
-            CharSequence next = right;
-            do {
-                if (next instanceof ConsString) {
-                    ConsString casted = (ConsString) next;
-                    if (casted.isFlat) {
-                        next = casted.left;
-                    } else {
-                        stack.addFirst(casted.left);
-                        next = casted.right;
-                        continue;
-                    }
-                }
-
-                final String str = (String) next;
-                charPos -= str.length();
-                str.getChars(0, str.length(), chars, charPos);
-                next = stack.isEmpty() ? null : stack.removeFirst();
-            } while (next != null);
-
-            left = new String(chars);
+            String leftString = flatString(left), rightString = flatString(right);
+            left =
+                    leftString != null && rightString != null
+                            ? leftString.concat(rightString)
+                            : join();
             right = "";
             isFlat = true;
         }
         return (String) left;
+    }
+
+    /** Returns the string of a part, or null if that has several parts itself. */
+    private static String flatString(CharSequence part) {
+        if (part instanceof String) {
+            return (String) part;
+        }
+        ConsString cons = (ConsString) part;
+        return cons.isFlat ? (String) cons.left : null;
+    }
+
+    /** Joins all parts, starting with the last one as most strings are built by appending. */
+    private String join() {
+        char[] chars = new char[length];
+        int end = length;
+        // left parts that come before a right part with several parts
+        ArrayDeque<CharSequence> stack = null;
+        CharSequence next = this;
+        while (next != null) {
+            String str = flatString(next);
+            if (str == null) {
+                ConsString cons = (ConsString) next;
+                str = flatString(cons.right);
+                if (str == null) {
+                    if (stack == null) {
+                        stack = new ArrayDeque<>();
+                    }
+                    stack.addFirst(cons.left);
+                    next = cons.right;
+                    continue;
+                }
+                next = cons.left;
+            } else {
+                next = stack == null || stack.isEmpty() ? null : stack.removeFirst();
+            }
+            end -= str.length();
+            str.getChars(0, str.length(), chars, end);
+        }
+        return new String(chars);
     }
 
     @Override

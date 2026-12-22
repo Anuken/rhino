@@ -44,16 +44,22 @@ import rhino.lc.type.VariableTypeInfo;
 public class NativeJavaList extends NativeJavaObject {
 
     private final List<Object> list;
-    private final TypeInfo elementType;
+    // null until something needs it
+    private TypeInfo elementType;
 
     @SuppressWarnings("unchecked")
     public NativeJavaList(VarScope scope, Object list, TypeInfo staticType) {
         super(scope, list, staticType);
         assert list instanceof List;
         this.list = (List<Object>) list;
+    }
 
-        var typeFactory = TypeInfoFactory.getOrElse(scope, TypeInfoFactory.GLOBAL);
-        this.elementType = typeFactory.consolidateType(ListTypeVariables.E, staticType);
+    private TypeInfo elementType() {
+        if (elementType == null) {
+            TypeInfoFactory types = TypeInfoFactory.getOrElse(parent, TypeInfoFactory.GLOBAL);
+            elementType = types.consolidateType(ListTypeVariables.E, staticType);
+        }
+        return elementType;
     }
 
     @Override
@@ -106,7 +112,7 @@ public class NativeJavaList extends NativeJavaObject {
             Context cx = Context.getCurrentContext();
             Object obj = list.get(index);
             if (cx != null) {
-                return cx.getWrapFactory().wrap(cx, parent, obj, elementType);
+                return cx.getWrapFactory().wrap(cx, parent, obj, elementType());
             }
             return obj;
         }
@@ -124,7 +130,7 @@ public class NativeJavaList extends NativeJavaObject {
     @Override
     public void put(int index, Scriptable start, Object value) {
         if (index >= 0) {
-            Object javaValue = Context.jsToJava(value, elementType);
+            Object javaValue = Context.jsToJava(value, elementType());
             if (index == list.size()) {
                 list.add(javaValue); // use "add" at the end of list.
             } else {

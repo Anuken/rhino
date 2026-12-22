@@ -25,8 +25,9 @@ import rhino.lc.type.TypeInfoFactory;
 public class NativeJavaMap extends NativeJavaObject {
 
     private final Map<Object, Object> map;
-    private final TypeInfo keyType;
-    private final TypeInfo valueType;
+    // null until something needs them
+    private TypeInfo keyType;
+    private TypeInfo valueType;
 
     static void init(Context cx, TopLevel scope, boolean sealed) {
         NativeJavaMapIterator.init(cx, scope, sealed);
@@ -37,10 +38,25 @@ public class NativeJavaMap extends NativeJavaObject {
         super(scope, map, staticType);
         assert map instanceof Map;
         this.map = (Map<Object, Object>) map;
+    }
 
-        var typeFactory = TypeInfoFactory.getOrElse(scope, TypeInfoFactory.GLOBAL);
-        this.keyType = typeFactory.consolidateType(MapTypeVariables.K, staticType);
-        this.valueType = typeFactory.consolidateType(MapTypeVariables.V, staticType);
+    private TypeInfo keyType() {
+        if (keyType == null) {
+            keyType = resolve(MapTypeVariables.K);
+        }
+        return keyType;
+    }
+
+    private TypeInfo valueType() {
+        if (valueType == null) {
+            valueType = resolve(MapTypeVariables.V);
+        }
+        return valueType;
+    }
+
+    private TypeInfo resolve(TypeInfo variable) {
+        return TypeInfoFactory.getOrElse(parent, TypeInfoFactory.GLOBAL)
+                .consolidateType(variable, staticType);
     }
 
     @Override
@@ -84,7 +100,7 @@ public class NativeJavaMap extends NativeJavaObject {
         Context cx = Context.getCurrentContext();
         if (cx != null && cx.hasFeature(Context.FEATURE_ENABLE_JAVA_MAP_ACCESS)) {
             if (map.containsKey(name)) {
-                return cx.getWrapFactory().wrap(cx, parent, map.get(name), valueType);
+                return cx.getWrapFactory().wrap(cx, parent, map.get(name), valueType());
             }
         }
         return super.get(name, start);
@@ -96,7 +112,7 @@ public class NativeJavaMap extends NativeJavaObject {
         if (cx != null && cx.hasFeature(Context.FEATURE_ENABLE_JAVA_MAP_ACCESS)) {
             var key = Integer.valueOf(index);
             if (map.containsKey(key)) {
-                return cx.getWrapFactory().wrap(cx, parent, map.get(key), valueType);
+                return cx.getWrapFactory().wrap(cx, parent, map.get(key), valueType());
             }
         }
         return super.get(index, start);
@@ -114,7 +130,7 @@ public class NativeJavaMap extends NativeJavaObject {
     public void put(String name, Scriptable start, Object value) {
         Context cx = Context.getCurrentContext();
         if (cx != null && cx.hasFeature(Context.FEATURE_ENABLE_JAVA_MAP_ACCESS)) {
-            map.put(name, Context.jsToJava(value, valueType));
+            map.put(name, Context.jsToJava(value, valueType()));
         } else {
             super.put(name, start, value);
         }
@@ -124,7 +140,7 @@ public class NativeJavaMap extends NativeJavaObject {
     public void put(int index, Scriptable start, Object value) {
         Context cx = Context.getCurrentContext();
         if (cx != null && cx.hasFeature(Context.FEATURE_ENABLE_JAVA_MAP_ACCESS)) {
-            map.put(index, Context.jsToJava(value, valueType));
+            map.put(index, Context.jsToJava(value, valueType()));
         } else {
             super.put(index, start, value);
         }
@@ -189,8 +205,8 @@ public class NativeJavaMap extends NativeJavaObject {
         NativeJavaMapIterator(VarScope scope, NativeJavaMap map) {
             super(scope, ITERATOR_TAG);
             this.iterator = map.map.entrySet().iterator();
-            this.keyType = map.keyType;
-            this.valueType = map.valueType;
+            this.keyType = map.keyType();
+            this.valueType = map.valueType();
         }
 
         @Override

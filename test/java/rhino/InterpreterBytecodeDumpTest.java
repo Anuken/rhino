@@ -303,12 +303,13 @@ class InterpreterBytecodeDumpTest {
     void generatorReturnIsPrinted() throws IOException {
         assertEquals(
                 Utils.portableLines(
-                        "ICode dump, for g, length = 10",
+                        "ICode dump, for g, length = 11",
                         "MaxStack = 1",
                         " [0] GENERATOR : 1",
                         " [3] LINE : 1",
                         " [6] ONE",
-                        " [7] GENERATOR_RETURN : 1",
+                        " [7] POP_RESULT",
+                        " [8] GENERATOR_RETURN : 1",
                         "ICode dump, for null, length = 1",
                         "MaxStack = 0",
                         " [0] RETURN_RESULT",

@@ -53,6 +53,8 @@ final class JavaMethod extends JavaMember {
     // the last classes of arguments that were instances of these
     private final Class<?>[] lastClasses;
     private final byte[] kinds;
+    // the number of parameters up to the last one that takes an object
+    private final int objectEnd;
     private final TypeInfo returnType;
     private final int returnKind;
     private final boolean isStatic, varArgs;
@@ -74,12 +76,17 @@ final class JavaMethod extends JavaMember {
         classes = new Class<?>[types.length];
         lastClasses = new Class<?>[types.length];
         boolean generic = false;
+        int objectEnd = 0;
         for (int i = 0; i < types.length; i++) {
             classes[i] = types[i].asClass();
             kinds[i] = (byte) kind(classes[i]);
+            if (kinds[i] == OBJECT) {
+                objectEnd = i + 1;
+            }
             generic |= types[i] instanceof VariableTypeInfo || types[i].isArray();
         }
         this.generic = generic;
+        this.objectEnd = objectEnd;
         caller = MethodCaller.instance;
         if (caller == null) {
             handle = 0;
@@ -294,6 +301,8 @@ final class JavaMethod extends JavaMember {
                 type = DOUBLE_CLASS;
                 if (kind == INT && JavaField.isInt(num)) {
                     f.registerLongs[register] = (int) num;
+                } else if (kind == LONG && JavaField.isLong(num)) {
+                    f.registerLongs[register] = (long) num;
                 } else {
                     converted &= kind == FLOAT || kind == DOUBLE;
                 }
@@ -451,7 +460,6 @@ final class JavaMethod extends JavaMember {
         for (int i = 0; i < count; i++) {
             Object value = registers[start + i];
             double num = nums[start + i];
-            registers[start + i] = null;
             Object converted = null;
             switch (kinds[i]) {
                 case INT:
@@ -496,22 +504,37 @@ final class JavaMethod extends JavaMember {
                 Map<VariableTypeInfo, TypeInfo> used = mapped ? mapping : null;
                 converted =
                         value instanceof JSFunction
-                                ? convertFunction(i, (JSFunction) value, used)
-                                : convertSlowly(i, value, num, used);
+                                ? convertFunction(f, start, i, (JSFunction) value, used)
+                                : convertSlowly(f, start, i, value, num, used);
             }
             values[i] = converted;
         }
+        Arrays.fill(registers, start, start + count, null);
         return values;
     }
 
+    private RuntimeException unsuitableArguments(TreeFrame f, int start) {
+        String signature = NativeJavaMethod.scriptSignature(takeArguments(f, start, types.length));
+        String className = method.getDeclaringClass().getName();
+        return method.isMethod()
+                ? Context.reportRuntimeErrorById(
+                        "msg.java.no_such_method",
+                        className + '.' + method.getName() + '(' + signature + ')')
+                : Context.reportRuntimeErrorById("msg.no.java.ctor", className, signature);
+    }
+
     private Object convertFunction(
-            int i, JSFunction function, Map<VariableTypeInfo, TypeInfo> mapping) {
+            TreeFrame f,
+            int start,
+            int i,
+            JSFunction function,
+            Map<VariableTypeInfo, TypeInfo> mapping) {
         Class<?> cl = classes[i];
         // set if functions need an adapter
         if (lastClasses[i] == FUNCTION_CLASS) {
             return NativeJavaObject.createInterfaceAdapter(cl, function);
         }
-        Object converted = convertSlowly(i, function, 0, mapping);
+        Object converted = convertSlowly(f, start, i, function, 0, mapping);
         if (converted != function && cl.isInterface()) {
             lastClasses[i] = FUNCTION_CLASS;
         }
@@ -519,8 +542,22 @@ final class JavaMethod extends JavaMember {
     }
 
     private Object convertSlowly(
-            int i, Object value, double num, Map<VariableTypeInfo, TypeInfo> mapping) {
+            TreeFrame f,
+            int start,
+            int i,
+            Object value,
+            double num,
+            Map<VariableTypeInfo, TypeInfo> mapping) {
         TypeInfo type = types[i];
+        // only overloads are checked when they are selected
+        for (int j = i; j < types.length; j++) {
+            Object argument = f.registerValues[start + j];
+            argument = TreeNode.box(argument, f.registerNums[start + j]);
+            if (NativeJavaObject.getConversionWeight(argument, types[j])
+                    >= NativeJavaObject.CONVERSION_NONE) {
+                throw unsuitableArguments(f, start);
+            }
+        }
         if (mapping != null) {
             type = type.consolidate(mapping);
         }
@@ -548,7 +585,7 @@ final class JavaMethod extends JavaMember {
                         nums[register] =
                                 JavaField.isNumber(value)
                                         ? ((Number) value).doubleValue()
-                                        : ((Number) convertSlowly(i, value, 0, null))
+                                        : ((Number) convertSlowly(f, start, i, value, 0, null))
                                                 .doubleValue();
                     }
                     break;
@@ -558,7 +595,12 @@ final class JavaMethod extends JavaMember {
                                             || value != FALSE
                                                     && (Boolean)
                                                             convertSlowly(
-                                                                    i, value, nums[register], null)
+                                                                    f,
+                                                                    start,
+                                                                    i,
+                                                                    value,
+                                                                    nums[register],
+                                                                    null)
                                     ? 1
                                     : 0;
                     break;
@@ -576,22 +618,24 @@ final class JavaMethod extends JavaMember {
                     if (converted == null) {
                         converted =
                                 value instanceof JSFunction
-                                        ? convertFunction(i, (JSFunction) value, mapping)
-                                        : convertSlowly(i, value, nums[register], mapping);
+                                        ? convertFunction(f, start, i, (JSFunction) value, mapping)
+                                        : convertSlowly(
+                                                f, start, i, value, nums[register], mapping);
                     }
                     registers[register] = converted;
                     break;
                 case INT:
+                case LONG:
                     if (TreeNode.isNumber(value)) {
                         double num = TreeNode.number(value, nums[register]);
-                        if (JavaField.isInt(num)) {
-                            longs[register] = (int) num;
+                        if (kinds[i] == INT ? JavaField.isInt(num) : JavaField.isLong(num)) {
+                            longs[register] = (long) num;
                             break;
                         }
                     }
                 // fall through
                 default:
-                    Object boxed = convertSlowly(i, value, nums[register], null);
+                    Object boxed = convertSlowly(f, start, i, value, nums[register], null);
                     longs[register] =
                             boxed instanceof Character
                                     ? (Character) boxed
@@ -614,7 +658,10 @@ final class JavaMethod extends JavaMember {
             args = REGISTERS[start - 1];
         }
         Object result = invokeGuarded(f, virtual, args, longs, doubles, objects);
-        for (int i = start - 1, end = start + types.length; i < end; i++) {
+        if (!isStatic) {
+            objects[start - 1] = null;
+        }
+        for (int i = start + objectEnd - 1; i >= start; i--) {
             objects[i] = null;
         }
         return returnKind == OBJECT && result != null ? toScript(f, result, returnType) : result;

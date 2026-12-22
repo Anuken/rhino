@@ -529,7 +529,7 @@ final class TreeExpressions {
             JavaMember member = site.find(f, o);
             if (member != null) {
                 Object value = member.get(f);
-                if (value != JavaMember.UNKNOWN) {
+                if (value != NOT_FOUND) {
                     return value;
                 }
             }
@@ -634,29 +634,29 @@ final class TreeExpressions {
         Object evalJava(TreeFrame f) {
             Object o = object.evalJava(f);
             JavaMember member = site.find(f, o);
-            if (member != null) {
-                Object target = f.javaObject;
-                NativeJavaObject wrapper = f.javaWrapper;
-                PlainClass type = f.javaClass;
-                Object v = value.evalJava(f);
-                if (v == INTEGER) {
-                    v = NUMBER;
-                }
-                double num = f.num;
-                f.javaObject = target;
-                f.javaWrapper = wrapper;
-                if (member.set(f, v, num)) {
-                    f.num = num;
-                    return v;
-                }
-                v = v == JAVA ? wrapJava(f) : box(v, num);
-                if (o == JAVA) {
-                    o = type.wrap(f.topLevel(), target);
-                }
-                return ScriptRuntime.setObjectProp(o, name, v, f.cx, f.scope);
+            if (member == null) {
+                o = toValue(f, o);
+                return set(f, o, name, property, value.eval(f), f.num);
             }
-            o = toValue(f, o);
-            return set(f, o, name, property, value.eval(f), f.num);
+            Object target = f.javaObject;
+            NativeJavaObject wrapper = f.javaWrapper;
+            PlainClass type = f.javaClass;
+            Object v = value.evalJava(f);
+            if (v == INTEGER) {
+                v = NUMBER;
+            }
+            double num = f.num;
+            f.javaObject = target;
+            f.javaWrapper = wrapper;
+            if (member.set(f, v, num)) {
+                f.num = num;
+                return v;
+            }
+            v = v == JAVA ? wrapJava(f) : box(v, num);
+            if (o == JAVA) {
+                o = type.wrap(f.topLevel(), target);
+            }
+            return ScriptRuntime.setObjectProp(o, name, v, f.cx, f.scope);
         }
 
         /** Sets a property of an object that isn't a Java object. */
@@ -704,7 +704,7 @@ final class TreeExpressions {
                 Object target = f.javaObject;
                 NativeJavaObject wrapper = f.javaWrapper;
                 Object old = member.get(f);
-                if (old != JavaMember.UNKNOWN) {
+                if (old != NOT_FOUND) {
                     f.setVar(var, toEval(f, old));
                     Object v = value.eval(f);
                     double num = f.num;
@@ -784,7 +784,7 @@ final class TreeExpressions {
             JavaMember member = site.find(f, o);
             if (member != null) {
                 Object value = member.get(f);
-                if (value != JavaMember.UNKNOWN && isNumber(value)) {
+                if (value != NOT_FOUND && isNumber(value)) {
                     double old = number(value, f.num);
                     double updated = (mask & Node.DECR_FLAG) == 0 ? old + 1 : old - 1;
                     if (member.set(f, NUMBER, updated)) {
@@ -846,7 +846,7 @@ final class TreeExpressions {
             int index = (int) iNum;
             if (i == NUMBER && index == iNum) {
                 Object value = elements.get(f, array, type.componentType, index);
-                if (value != JavaMember.UNKNOWN) {
+                if (value != NOT_FOUND) {
                     return value;
                 }
             }
@@ -855,6 +855,14 @@ final class TreeExpressions {
 
         static Object get(TreeFrame f, JavaElements elements, Object o, Object i, double iNum) {
             if (i != NUMBER) {
+                if (i instanceof CharSequence && o instanceof ScriptableObject) {
+                    // names that are indexes aren't found
+                    i = i.toString();
+                    Object value = ((ScriptableObject) o).getPlainProperty(f, (String) i);
+                    if (value != NOT_FOUND) {
+                        return value;
+                    }
+                }
                 return ScriptRuntime.getObjectElem(o, i, f.cx, f.scope);
             }
             int index = (int) iNum;
@@ -876,6 +884,13 @@ final class TreeExpressions {
         static Object set(
                 TreeFrame f, Object o, Object i, double iNum, Object value, double num) {
             if (i != NUMBER) {
+                if (i instanceof CharSequence && o instanceof ScriptableObject) {
+                    i = i.toString();
+                    if (((ScriptableObject) o).setPlainProperty((String) i, value, num)) {
+                        f.num = num;
+                        return value;
+                    }
+                }
                 return ScriptRuntime.setObjectElem(o, i, box(value, num), f.cx, f.scope);
             }
             int index = (int) iNum;

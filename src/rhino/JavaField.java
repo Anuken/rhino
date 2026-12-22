@@ -16,13 +16,15 @@ class JavaField extends JavaMember {
     final Field field;
     final TypeInfo type;
     final Class<?> cl;
+
+    /** Whether objects can set this. Otherwise, {@link #isSettable} decides. */
     final boolean writable;
 
     JavaField(NativeJavaField member) {
         field = member.raw();
         type = member.type();
         cl = field.getType();
-        writable = !Modifier.isFinal(field.getModifiers());
+        writable = (field.getModifiers() & (Modifier.FINAL | Modifier.STATIC)) == 0;
     }
 
     static JavaField of(NativeJavaField member) {
@@ -67,7 +69,7 @@ class JavaField extends JavaMember {
 
     @Override
     boolean set(TreeFrame f, Object value, double num) {
-        if (cl.isPrimitive() || !writable) {
+        if (cl.isPrimitive() || !writable && !isSettable(f)) {
             return false;
         }
         Object converted = null;
@@ -106,6 +108,13 @@ class JavaField extends JavaMember {
         return null;
     }
 
+    /** Returns whether this can be set, which adapters don't do for static fields. */
+    final boolean isSettable(TreeFrame f) {
+        NativeJavaObject wrapper = f.javaWrapper;
+        return !Modifier.isFinal(field.getModifiers())
+                && (writable || wrapper == null || wrapper.prototype == null);
+    }
+
     static boolean isInt(double num) {
         return num > -2147483649.0 && num < 2147483648.0;
     }
@@ -141,7 +150,7 @@ class JavaField extends JavaMember {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f) || !isNumber(value)) {
                 return false;
             }
             num = TreeNode.number(value, num);
@@ -176,7 +185,7 @@ class JavaField extends JavaMember {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || cl != int.class || !isNumber(value)) {
+            if (!writable && !isSettable(f) || cl != int.class || !isNumber(value)) {
                 return false;
             }
             num = TreeNode.number(value, num);
@@ -208,7 +217,7 @@ class JavaField extends JavaMember {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f) || !isNumber(value)) {
                 return false;
             }
             num = TreeNode.number(value, num);
@@ -240,7 +249,7 @@ class JavaField extends JavaMember {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || value != TreeNode.TRUE && value != TreeNode.FALSE) {
+            if (!writable && !isSettable(f) || value != TreeNode.TRUE && value != TreeNode.FALSE) {
                 return false;
             }
             try {

@@ -187,9 +187,8 @@ final class TreeCalls {
         Object evalJava(TreeFrame f) {
             Object o = object.evalJava(f);
             JavaMember member = site.find(f, o);
-            if (member instanceof JavaMember.Function) {
-                NativeJavaMethod method = ((JavaMember.Function) member).function;
-                return JavaMethod.call(f, method, args, javaCall);
+            if (member != null && member.function != null) {
+                return JavaMethod.call(f, member.function, args, javaCall);
             }
             if (o instanceof ScriptableObject) {
                 Object target = property.get(f, (ScriptableObject) o);

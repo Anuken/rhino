@@ -569,9 +569,10 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
                         addUint16(lineNumber & 0xFFFF);
                     } else {
                         visitExpression(child, ECF_TAIL);
+                        addIcode(Icode.POP_RESULT);
+                        stackChange(-1);
                         addIcode(Icode.GENERATOR_RETURN);
                         addUint16(lineNumber & 0xFFFF);
-                        stackChange(-1);
                     }
 
                 } else {
@@ -587,7 +588,13 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
 
             case Token.RETURN_RESULT:
                 updateLineNumber(node);
-                addToken(Token.RETURN_RESULT);
+                if (node.getIntProp(Node.GENERATOR_END_PROP, 0) != 0) {
+                    boolean hasResult = compilerEnv.getLanguageVersion() >= Context.VERSION_ES6;
+                    addIcode(hasResult ? Icode.GENERATOR_RETURN : Icode.GENERATOR_END);
+                    addUint16(lineNumber & 0xFFFF);
+                } else {
+                    addToken(Token.RETURN_RESULT);
+                }
                 break;
 
             case Token.ENUM_INIT_KEYS:

@@ -1644,13 +1644,11 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         }
         // return to our caller (which should be a method of NativeGenerator)
         frame.frozen = true;
-        frame.result = frame.stack[frame.stackTop];
-        frame.resultDbl = frame.doubleStack[frame.stackTop];
         frame.pc--; // we want to come back here when we resume
-        final Object result =
-                (frame.result != DOUBLE_MARK)
-                        ? frame.result
-                        : ScriptRuntime.wrapNumber(frame.resultDbl);
+        Object result = frame.stack[frame.stackTop];
+        if (result == DOUBLE_MARK) {
+            result = ScriptRuntime.wrapNumber(frame.doubleStack[frame.stackTop]);
+        }
         if (yieldStar) {
             return new ES6Generator.YieldStarResult(result);
         }
@@ -1735,9 +1733,6 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
             // throw StopIteration with the value of "return"
             frame.frozen = true;
-            frame.result = frame.stack[frame.stackTop];
-            frame.resultDbl = frame.doubleStack[frame.stackTop--];
-
             NativeIterator.StopIteration si =
                     new NativeIterator.StopIteration(
                             (frame.result == DOUBLE_MARK)

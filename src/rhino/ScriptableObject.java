@@ -648,6 +648,11 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         if (isSealed() || !hasPlainProperties()) {
             return false;
         }
+        if (slotMap instanceof ObjectSlotMap) {
+            ObjectSlotMap map = (ObjectSlotMap) slotMap;
+            int index = map.layout.indexOf(name);
+            return index >= 0 && map.write(index, value, num);
+        }
         Slot<Scriptable> slot = getMap().query(name, 0);
         if (slot == null
                 || slot.getClass() != StandardSlot.class
@@ -661,6 +666,7 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
     /** Stores properties in an {@link ObjectSlotMap}. The object must have none yet. */
     final void useObjectMap(ObjectSlotMap map) {
         slotMap = map;
+        objectMap = map;
     }
 
     /** Stops using an {@link ObjectSlotMap}, which is only for objects that can be extended. */

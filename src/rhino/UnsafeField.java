@@ -98,7 +98,7 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f) || !isNumber(value)) {
                 return false;
             }
             UNSAFE.putOrderedInt(
@@ -122,7 +122,7 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f) || !isNumber(value)) {
                 return false;
             }
             UNSAFE.putOrderedLong(
@@ -146,7 +146,7 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f) || !isNumber(value)) {
                 return false;
             }
             num = TreeNode.number(value, num);
@@ -172,15 +172,21 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || !isNumber(value)) {
+            if (!writable && !isSettable(f)) {
+                return false;
+            }
+            if (value instanceof Long) {
+                UNSAFE.putOrderedLong(base(f), offset, (Long) value);
+                return true;
+            }
+            if (!isNumber(value)) {
                 return false;
             }
             num = TreeNode.number(value, num);
-            if (!isLong(num) && !(value instanceof Long)) {
+            if (!isLong(num)) {
                 return false;
             }
-            UNSAFE.putOrderedLong(
-                    base(f), offset, value instanceof Long ? (Long) value : (long) num);
+            UNSAFE.putOrderedLong(base(f), offset, (long) num);
             return true;
         }
     }
@@ -201,7 +207,7 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable || value != TreeNode.TRUE && value != TreeNode.FALSE) {
+            if (!writable && !isSettable(f) || value != TreeNode.TRUE && value != TreeNode.FALSE) {
                 return false;
             }
             UNSAFE.putBoolean(base(f), offset, value == TreeNode.TRUE);
@@ -224,7 +230,7 @@ abstract class UnsafeField extends JavaField {
 
         @Override
         boolean set(TreeFrame f, Object value, double num) {
-            if (!writable) {
+            if (!writable && !isSettable(f)) {
                 return false;
             }
             if (value != null) {

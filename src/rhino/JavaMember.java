@@ -18,8 +18,19 @@ abstract class JavaMember {
     /** Used for names that only the general code can handle. */
     static final JavaMember NONE = new JavaMember() {};
 
+    /** The method, or several with the same name, if this is a {@link Function}, or null. */
+    final NativeJavaMethod function;
+
     /** The classes of the last objects this member returned that were plain. */
     PlainClass plainClass;
+
+    JavaMember() {
+        this(null);
+    }
+
+    JavaMember(NativeJavaMethod function) {
+        this.function = function;
+    }
 
     /**
      * Returns the value of this member for the object in {@link TreeFrame#javaObject}, like {@link
@@ -65,10 +76,8 @@ abstract class JavaMember {
 
     /** A method, or several with the same name. */
     static final class Function extends JavaMember {
-        final NativeJavaMethod function;
-
         Function(NativeJavaMethod function) {
-            this.function = function;
+            super(function);
         }
 
         @Override

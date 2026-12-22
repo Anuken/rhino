@@ -99,6 +99,15 @@ public abstract class NewLiteralStorage {
     }
 
     private void spreadArray(Context cx, VarScope scope, Object source) {
+        if (NativeArrayIterator.isDefaultFor(source, scope)) {
+            Object[] elements = ScriptRuntime.getArrayElements(cx, (Scriptable) source);
+            int newLen = values.length + elements.length;
+            getterSetters = Arrays.copyOf(getterSetters, newLen);
+            values = Arrays.copyOf(values, newLen);
+            System.arraycopy(elements, 0, values, index, elements.length);
+            index += elements.length;
+            return;
+        }
         // See ecma-262 2026, 13.2.5.5 (Array Spread). ToObject throws TypeError for null /
         // undefined; callIterator throws TypeError if @@iterator is missing.
         Scriptable src = ScriptRuntime.toObject(cx, scope, source);

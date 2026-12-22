@@ -277,7 +277,15 @@ public class JavaSiteTest {
         check("3.5|6.5|6.5|8.5", "return o.add(i, i / 1, i % 2 == 1, 3.5) + (i > 1 ? -i + 1 : 0)"
                 + ".valueOf()");
         check("0 0 a 0|1 1 a 1|2 2 a 2|3 3 a 3", "return o.longs(i, i, 'a', i)");
+        check(
+                "-3 0 a 0|9007199254740992 0 a 0|-9223372036854775808 0 a 0|"
+                        + "Cannot convert 9223372036854776000 to java.lang.Long",
+                "var v = [-3.7, 9007199254740992, -9223372036854775808, 9223372036854775808][i];"
+                        + "try { return o.longs(v, 0, 'a', 0) } catch (e) { return e.message.split(' (')[0] }");
         check("Double|String|Fields|null", "return o.type([1.5, 'a', x, null][i])");
+        check(
+                repeat("Can't find method rhino.JavaSiteTest$Overloads.longs(number,number,string,boolean)."),
+                "try { return o.longs(1, 2, 'a', true) } catch (e) { return e.message.split(' (')[0] }");
         check(repeat("true,true,97,string"), "return [o.same(x) === x, o.same(o.same(x)) == x,"
                 + "o.letter(), typeof o.same('a')].join()");
     }
@@ -424,5 +432,10 @@ public class JavaSiteTest {
                         + "this.speed++; this.i = this.speed * 2; return this.speed + this.i },"
                         + "string() { return 'script' }}, );"
                         + "var a = f.a; return [a.step(), a.speed, a.i, 'java'].join()");
+        // static fields can only be set through their class
+        check(
+                "5,5|5,5|5,5|5,5",
+                "if (!f.a) f.a = new JavaAdapter(Fields, {}); f.a.count = i;"
+                        + "return [f.a.count, Fields.count].join()");
     }
 }

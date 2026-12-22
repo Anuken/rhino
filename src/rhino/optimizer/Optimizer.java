@@ -408,10 +408,24 @@ class Optimizer {
                 }
             default:
                 {
+                    Object[] keys = Block.objectKeys(n);
+                    if (keys != null) {
+                        for (int i = 0; i < keys.length; i++) {
+                            if (keys[i] instanceof Node) {
+                                keys[i] = rewriteAsObject((Node) keys[i]);
+                            }
+                        }
+                    }
                     rewriteAsObjectChildren(n, n.getFirstChild());
                     return NoType;
                 }
         }
+    }
+
+    /** Returns an expression whose value is an object, for one without a parent. */
+    private Node rewriteAsObject(Node n) {
+        int type = rewriteForNumberVariables(n, NoType);
+        return type == NumberType && !convertParameter(n) ? new Node(Token.TO_OBJECT, n) : n;
     }
 
     private void rewriteAsObjectChildren(Node n, Node child) {

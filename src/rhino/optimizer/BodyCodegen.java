@@ -212,6 +212,7 @@ class BodyCodegen {
         generatorStateLocal = -1;
         savedHomeObjectLocal = -1;
         parentStrictnessLocal = -1;
+        tryDepth = 0;
     }
 
     /** Generate the prologue for a function or script. */
@@ -322,6 +323,12 @@ class BodyCodegen {
             addScriptRuntimeInvoke(
                     "enterFunctionStrictness", "(Lrhino/Context;Z)Z");
             cfw.addIStore(parentStrictnessLocal);
+        } else {
+            // unlike functions, scripts can inherit it
+            scriptStrictnessLocal = getNewWordLocal();
+            cfw.addALoad(contextLocal);
+            cfw.addInvoke(ByteCode.INVOKEVIRTUAL, "rhino/Context", "isStrictMode", "()Z");
+            cfw.addIStore(scriptStrictnessLocal);
         }
 
         if (hasVarsInRegs) {
@@ -785,11 +792,11 @@ class BodyCodegen {
                     generateExpression(child, node);
                 } else if (type == Token.RETURN) {
                     Codegen.pushUndefined(cfw);
-                } else {
+                } else if (!isGenerator) {
                     if (popvLocal < 0) throw Codegen.badTree();
                     cfw.addALoad(popvLocal);
                 }
-                if (isGenerator) {
+                if (isGenerator && type == Token.RETURN) {
                     // Stash away the return value for use in the epilogue.
                     generateSetGeneratorReturnValue();
                 }
@@ -901,6 +908,11 @@ class BodyCodegen {
 
             case Token.EXPR_RESULT:
                 generateExpression(child, node);
+                if (isGenerator) {
+                    // unlike a local, this survives a yield in a finally block
+                    generateSetGeneratorReturnValue();
+                    break;
+                }
                 if (popvLocal < 0) {
                     popvLocal = getNewWordLocal();
                 }
@@ -3095,7 +3107,7 @@ class BodyCodegen {
             if (dcp_register >= 0) {
                 cfw.addALoad(dcp_register);
                 cfw.addDLoad(dcp_register + 1);
-            } else if (argChild.getIntProp(Node.ISNUMBER_PROP, -1) == Node.BOTH) {
+            } else if (isNumberArgument(argChild)) {
                 cfw.add(ByteCode.GETSTATIC, "java/lang/Void", "TYPE", "Ljava/lang/Class;");
                 generateExpression(argChild, node);
             } else {
@@ -3145,9 +3157,9 @@ class BodyCodegen {
         // stack: ... functionObj cx scope
         if (type != Token.NEW) {
             cfw.addALoad(thisObjLocal);
-            releaseWordLocal(thisObjLocal);
             // stack: ... functionObj cx scope thisObj
         }
+        releaseWordLocal(thisObjLocal);
         // XXX: this will generate code for the child array the second time,
         // so expression code generation better not to alter tree structure...
         generateCallArgArray(node, firstArgChild, true);
@@ -3173,6 +3185,19 @@ class BodyCodegen {
         }
 
         cfw.markLabel(beyond);
+    }
+
+    /** Whether an argument of a direct call is a double. Comparisons only have such operands. */
+    private static boolean isNumberArgument(Node node) {
+        switch (node.getType()) {
+            case Token.LT:
+            case Token.LE:
+            case Token.GT:
+            case Token.GE:
+                return false;
+            default:
+                return node.getIntProp(Node.ISNUMBER_PROP, -1) == Node.BOTH;
+        }
     }
 
     private void generateCallArgArray(Node node, Node argChild, boolean directCall) {
@@ -3206,8 +3231,7 @@ class BodyCodegen {
                     dcpLoadAsObject(dcp_register);
                 } else {
                     generateExpression(argChild, node);
-                    int childNumberFlag = argChild.getIntProp(Node.ISNUMBER_PROP, -1);
-                    if (childNumberFlag == Node.BOTH) {
+                    if (isNumberArgument(argChild)) {
                         addDoubleWrap();
                     }
                 }
@@ -3358,6 +3382,38 @@ class BodyCodegen {
         return mapped == null ? -1 : mapped.getLine();
     }
 
+    /**
+     * Returns a local for the scope of a try block. An outer finally block can return to code in
+     * inner try blocks, so the locals of those have to be initialized before the outermost one.
+     */
+    private int enterGeneratorTry(Node node) {
+        if (tryDepth == 0) {
+            tryScopeLocals = new int[countNestedTries(node)];
+            for (int i = 0; i < tryScopeLocals.length; i++) {
+                tryScopeLocals[i] = getNewWordLocal();
+                cfw.add(ByteCode.ACONST_NULL);
+                cfw.addAStore(tryScopeLocals[i]);
+            }
+        }
+        return tryScopeLocals[tryDepth++];
+    }
+
+    private void exitGeneratorTry() {
+        if (--tryDepth == 0) {
+            for (int local : tryScopeLocals) {
+                releaseWordLocal(local);
+            }
+        }
+    }
+
+    private static int countNestedTries(Node node) {
+        int count = 0;
+        for (Node child = node.getFirstChild(); child != null; child = child.getNext()) {
+            count = Math.max(count, countNestedTries(child));
+        }
+        return node.getType() == Token.TRY ? count + 1 : count;
+    }
+
     private void visitTryCatchFinally(Jump node, Node child) {
         /* Save the variable object, in case there are with statements
          * enclosed by the try block and we catch some exception.
@@ -3371,7 +3427,7 @@ class BodyCodegen {
         // XXX OPT Maybe instead do syntactic transforms to associate
         // each 'with' with a try/finally block that does the exitwith.
 
-        short savedVariableObject = getNewWordLocal();
+        int savedVariableObject = isGenerator ? enterGeneratorTry(node) : getNewWordLocal();
         cfw.addALoad(variableObjectLocal);
         cfw.addAStore(savedVariableObject);
 
@@ -3495,6 +3551,7 @@ class BodyCodegen {
             // reset the variable object local
             cfw.addALoad(savedVariableObject);
             cfw.addAStore(variableObjectLocal);
+            restoreStrictness();
 
             // get the label to JSR to
             int finallyLabel = finallyTarget.labelId();
@@ -3515,7 +3572,11 @@ class BodyCodegen {
                         startLabel, finallyLabel, finallyHandler, null); // catch any
             }
         }
-        releaseWordLocal(savedVariableObject);
+        if (isGenerator) {
+            exitGeneratorTry();
+        } else {
+            releaseWordLocal(savedVariableObject);
+        }
         cfw.markLabel(realEnd);
 
         exceptionManager.popExceptionInfo();
@@ -3533,7 +3594,7 @@ class BodyCodegen {
 
     private void generateCatchBlock(
             int exceptionType,
-            short savedVariableObject,
+            int savedVariableObject,
             int catchLabel,
             int exceptionLocal,
             int handler) {
@@ -3548,8 +3609,20 @@ class BodyCodegen {
         // reset the variable object local
         cfw.addALoad(savedVariableObject);
         cfw.addAStore(variableObjectLocal);
+        restoreStrictness();
 
         cfw.add(ByteCode.GOTO, catchLabel);
+    }
+
+    /** Undoes what functions that threw an exception set. */
+    private void restoreStrictness() {
+        cfw.addALoad(contextLocal);
+        if (fnCurrent == null) {
+            cfw.addILoad(scriptStrictnessLocal);
+        } else {
+            cfw.addPush(scriptOrFn.isInStrictMode());
+        }
+        cfw.addInvoke(ByteCode.INVOKEVIRTUAL, "rhino/Context", "setIsStrictMode", "(Z)V");
     }
 
     private static String exceptionTypeToName(int exceptionType) {
@@ -3682,11 +3755,13 @@ class BodyCodegen {
             Iterator<ExceptionInfo> iter = exceptionInfo.descendingIterator();
             while (iter.hasNext()) {
                 ExceptionInfo ei = iter.next();
-                for (int i = 0; i < EXCEPTION_MAX; i++) {
-                    if (ei.handlerLabels[i] != 0 && ei.currentFinally == null) {
-                        endCatch(ei, i, finallyStart);
-                        ei.exceptionStarts[i] = 0;
-                        ei.currentFinally = finallyBlock;
+                if (ei.currentFinally == null) {
+                    ei.currentFinally = finallyBlock;
+                    for (int i = 0; i < EXCEPTION_MAX; i++) {
+                        if (ei.handlerLabels[i] != 0) {
+                            endCatch(ei, i, finallyStart);
+                            ei.exceptionStarts[i] = 0;
+                        }
                     }
                 }
                 if (ei.finallyBlock == finallyBlock) {
@@ -3708,10 +3783,12 @@ class BodyCodegen {
             Iterator<ExceptionInfo> iter = exceptionInfo.descendingIterator();
             while (iter.hasNext()) {
                 ExceptionInfo ei = iter.next();
-                for (int i = 0; i < EXCEPTION_MAX; i++) {
-                    if (ei.handlerLabels[i] != 0 && ei.currentFinally == finallyBlock) {
-                        ei.exceptionStarts[i] = finallyEnd;
-                        ei.currentFinally = null;
+                if (ei.currentFinally == finallyBlock) {
+                    ei.currentFinally = null;
+                    for (int i = 0; i < EXCEPTION_MAX; i++) {
+                        if (ei.handlerLabels[i] != 0) {
+                            ei.exceptionStarts[i] = finallyEnd;
+                        }
                     }
                 }
                 if (ei.finallyBlock == finallyBlock) {
@@ -4123,7 +4200,7 @@ class BodyCodegen {
                     cfw.addALoad(contextLocal);
                     cfw.addALoad(variableObjectLocal);
                     cfw.addPush(incrDecrMask);
-                    if (elemChild.getNext().getIntProp(Node.ISNUMBER_PROP, -1) != -1) {
+                    if (child.getIntProp(Node.ISNUMBER_PROP, -1) != -1) {
                         addOptRuntimeInvoke(
                                 "elemIncrDecr",
                                 "(Ljava/lang/Object;"
@@ -4268,7 +4345,8 @@ class BodyCodegen {
         } else {
             generateExpression(child, node);
             generateExpression(child.getNext(), node);
-            if (!isArithmeticNode(child)) {
+            // a yield on the right also turns the left one into an object
+            if (!isArithmeticNode(child) || isGenerator) {
                 cfw.add(ByteCode.SWAP);
                 addObjectToNumeric();
                 cfw.add(ByteCode.SWAP);
@@ -4313,6 +4391,7 @@ class BodyCodegen {
             cfw.addAStore(reg);
             addObjectToNumeric();
             cfw.addALoad(reg);
+            releaseWordLocal(reg);
             addObjectToNumeric();
 
             addScriptRuntimeInvoke(
@@ -5168,6 +5247,9 @@ class BodyCodegen {
     private int savedHomeObjectLocal;
     private int newTargetLocal;
     private int parentStrictnessLocal;
+    private int scriptStrictnessLocal;
+    private int[] tryScopeLocals;
+    private int tryDepth;
 
     private boolean isGenerator;
     private int generatorSwitch;

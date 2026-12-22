@@ -98,6 +98,17 @@ final class PropertySite {
 
     /** Like {@link ScriptableObject#getPlainProperty}, but may return undefined if it's missing. */
     Object get(TreeFrame f, ScriptableObject object) {
+        ObjectSlotMap map = object.objectMap;
+        if (map != null) {
+            Entry entry = this.entry;
+            if (entry.layout == map.layout && entry.index >= 0) {
+                return map.read(f, entry.index);
+            }
+        }
+        return search(f, object);
+    }
+
+    private Object search(TreeFrame f, ScriptableObject object) {
         SlotMap<Scriptable> slots = object.slotMap;
         ObjectSlotMap map = null;
         ObjectLayout layout;
@@ -258,6 +269,17 @@ final class PropertySite {
      * otherwise returns false.
      */
     boolean set(ScriptableObject object, Object value, double num) {
+        ObjectSlotMap map = object.objectMap;
+        if (map != null) {
+            Entry entry = this.entry;
+            if (entry.layout == map.layout && entry.index >= 0) {
+                return map.write(entry.index, value, num);
+            }
+        }
+        return search(object, value, num);
+    }
+
+    private boolean search(ScriptableObject object, Object value, double num) {
         SlotMap<Scriptable> slots = object.slotMap;
         if (!(slots instanceof ObjectSlotMap)) {
             return object.setPlainProperty(name, value, num);

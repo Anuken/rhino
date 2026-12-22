@@ -399,13 +399,32 @@ class Block {
                 }
                 break;
             default:
+                // each value of an object comes after its key
+                Object[] keys = objectKeys(n);
+                int index = 0;
                 Node child = n.getFirstChild();
-                while (child != null) {
-                    lookForVariableAccess(fn, child);
-                    child = child.getNext();
+                while (child != null || keys != null && index < keys.length) {
+                    if (keys != null && index < keys.length && keys[index] instanceof Node) {
+                        lookForVariableAccess(fn, (Node) keys[index]);
+                    }
+                    index++;
+                    if (child != null) {
+                        lookForVariableAccess(fn, child);
+                        child = child.getNext();
+                    }
                 }
                 break;
         }
+    }
+
+    /**
+     * Returns the keys of an object literal or rest pattern, or null for other nodes. Computed ones
+     * are nodes that aren't children of it.
+     */
+    static Object[] objectKeys(Node n) {
+        return n.getType() == Token.OBJECTLIT || n.getType() == Token.OBJECT_REST
+                ? (Object[]) n.getProp(Node.OBJECT_IDS_PROP)
+                : null;
     }
 
     /*
@@ -581,6 +600,14 @@ class Block {
         Node first = n.getFirstChild();
         for (Node next = first; next != null; next = next.getNext()) {
             result |= findDefPoints(fn, next, varTypes);
+        }
+        Object[] keys = objectKeys(n);
+        if (keys != null) {
+            for (Object key : keys) {
+                if (key instanceof Node) {
+                    result |= findDefPoints(fn, (Node) key, varTypes);
+                }
+            }
         }
         switch (n.getType()) {
             case Token.DEC:

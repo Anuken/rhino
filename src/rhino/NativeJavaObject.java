@@ -974,8 +974,9 @@ public class NativeJavaObject implements Scriptable, SymbolScriptable, Wrapper {
     static void reportConversionError(Object value, TypeInfo type) {
         // It uses String.valueOf(value), not value.toString() since
         // value can be null, bug 282447.
-        throw Context.reportRuntimeErrorById(
-                "msg.conversion.not.allowed", String.valueOf(value), type);
+        String string =
+                value instanceof Number ? ScriptRuntime.toString(value) : String.valueOf(value);
+        throw Context.reportRuntimeErrorById("msg.conversion.not.allowed", string, type);
     }
 
     private static Callable symbol_iterator =

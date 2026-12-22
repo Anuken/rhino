@@ -34,6 +34,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
                 if (current == oldMap) {
                     owner.slotsChanged();
                     owner.slotMap = newMap;
+                    owner.objectMap = null;
                 }
                 return current;
             }
@@ -322,6 +323,9 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
      * needs it if {@link #initialMap} creates it.
      */
     SlotMap<T> slotMap;
+
+    /** The same if it's an {@link ObjectSlotMap}, or null. */
+    ObjectSlotMap objectMap;
     private boolean watched;
 
     protected SlotMapOwner() {
@@ -429,6 +433,7 @@ public abstract class SlotMapOwner<T extends PropHolder<T>> implements PropHolde
     final void setMap(SlotMap<T> newMap) {
         slotsChanged();
         slotMap = newMap;
+        objectMap = null;
     }
 
     /**

@@ -260,12 +260,15 @@ public class NodeTransformer {
                             Node returnNode = node;
                             Node returnExpr = returnNode.getFirstChild();
                             node = replaceCurrent(parent, previous, node, unwindBlock);
-                            if (returnExpr == null || isGenerator) {
+                            if (returnExpr == null) {
                                 unwindBlock.addChildToBack(returnNode);
                             } else {
                                 Node store = new Node(Token.EXPR_RESULT, returnExpr);
                                 unwindBlock.addChildToFront(store);
                                 returnNode = new Node(Token.RETURN_RESULT);
+                                if (isGenerator) {
+                                    returnNode.putIntProp(Node.GENERATOR_END_PROP, 1);
+                                }
                                 unwindBlock.addChildToBack(returnNode);
                                 // transform return expression
                                 transformCompilationUnit_r(

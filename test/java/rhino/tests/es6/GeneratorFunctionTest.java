@@ -108,4 +108,48 @@ public class GeneratorFunctionTest {
                         + "r.value + ':' + r.done + ':' + it.next().done;";
         Utils.assertWithAllModes_ES6("done:true:true", code);
     }
+
+    @Test
+    public void returnValueIsEvaluatedBeforeFinally() {
+        String code =
+                "var log = [];\n"
+                        + "function* g() {\n"
+                        + "  try { return (yield 1) + 1; } finally { log.push((yield 2)); }\n"
+                        + "}\n"
+                        + "function* n() { try { log.push('n'); return null; } finally { log.push('f'); } }\n"
+                        + "function* b() { for (;;) { try { return 1; } finally { break; } } }\n"
+                        + "var it = g();\n"
+                        + "log.push(it.next().value, it.next(5).value, it.next('sent').value);\n"
+                        + "log.push(String(n().next().value), String(b().next().value));\n"
+                        + "log.join();";
+        Utils.assertWithAllModes_ES6("sent,1,2,6,n,f,null,undefined", code);
+    }
+
+    @Test
+    public void returnFromNestedTry() {
+        String code =
+                "var log = [];\n"
+                        + "function* g(x) {\n"
+                        + "  try {\n"
+                        + "    try {\n"
+                        + "      try { if (x) return 'r'; } finally { log.push(1); }\n"
+                        + "    } catch (e) { log.push(e); }\n"
+                        + "    yield 'y';\n"
+                        + "  } finally { log.push(2); }\n"
+                        + "}\n"
+                        + "log.push(g(true).next().value, [...g(false)].join()); log.join();";
+        Utils.assertWithAllModes_ES6("1,2,1,2,r,y", code);
+    }
+
+    @Test
+    public void temporariesOfOperatorsAreNotSaved() {
+        String code =
+                "function R(x) { this.x = x; }\n"
+                        + "function* g(x) {\n"
+                        + "  if (x) { yield x ** 3; } else { yield new R(1).x; }\n"
+                        + "  yield (x - 1) * (yield 5);\n"
+                        + "}\n"
+                        + "[...g(3)].join() + ' ' + [...g(0)].join();";
+        Utils.assertWithAllModes_ES6("27,5,NaN 1,5,NaN", code);
+    }
 }

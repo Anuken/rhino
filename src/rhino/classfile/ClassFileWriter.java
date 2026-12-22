@@ -1749,11 +1749,19 @@ public class ClassFileWriter {
 
             // Remove any exception table entry whose handler is the killed
             // block. This removes block dependencies to make stack maps for
-            // dead blocks easier to create.
+            // dead blocks easier to create. Entries that start with the block and
+            // cover others start after it instead.
             for (int i = 0; i < itsExceptionTableTop; i++) {
                 ExceptionTableEntry ete = itsExceptionTable[i];
-                int eteStart = getLabelPC(ete.itsStartLabel);
-                if (eteStart == sb.getStart() || getLabelPC(ete.itsHandlerLabel) == sb.getStart()) {
+                boolean killed = getLabelPC(ete.itsHandlerLabel) == sb.getStart();
+                if (!killed && getLabelPC(ete.itsStartLabel) == sb.getStart()) {
+                    killed = getLabelPC(ete.itsEndLabel) <= sb.getEnd();
+                    if (!killed) {
+                        ete.itsStartLabel = acquireLabel();
+                        itsLabelTable[ete.itsStartLabel & 0x7FFFFFFF] = sb.getEnd();
+                    }
+                }
+                if (killed) {
                     for (int j = i + 1; j < itsExceptionTableTop; j++) {
                         itsExceptionTable[j - 1] = itsExceptionTable[j];
                     }

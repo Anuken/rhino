@@ -4269,7 +4269,7 @@ public class ScriptRuntime {
 
     /**
      * Adds or subtracts one from a numeric value, as the ++ and -- operators do: a BigInt stays a
-     * BigInt and an Integer stays an Integer.
+     * BigInt and an Integer stays an Integer unless it overflows.
      */
     public static Number incrDecrNumber(Number number, int incrDecrMask) {
         if (number instanceof BigInteger) {
@@ -4277,17 +4277,15 @@ public class ScriptRuntime {
                 return ((BigInteger) number).add(BigInteger.ONE);
             }
             return ((BigInteger) number).subtract(BigInteger.ONE);
-        } else if (number instanceof Integer) {
-            if ((incrDecrMask & Node.DECR_FLAG) == 0) {
-                return ((Integer) number).intValue() + 1;
-            }
-            return ((Integer) number).intValue() - 1;
-        } else {
-            if ((incrDecrMask & Node.DECR_FLAG) == 0) {
-                return number.doubleValue() + 1.0;
-            }
-            return number.doubleValue() - 1.0;
         }
+        boolean decrement = (incrDecrMask & Node.DECR_FLAG) != 0;
+        if (number instanceof Integer) {
+            int value = (Integer) number;
+            if (value != (decrement ? Integer.MIN_VALUE : Integer.MAX_VALUE)) {
+                return decrement ? value - 1 : value + 1;
+            }
+        }
+        return decrement ? number.doubleValue() - 1.0 : number.doubleValue() + 1.0;
     }
 
     private static Object doScriptableIncrDecr(
@@ -5809,8 +5807,12 @@ public class ScriptRuntime {
             return ScriptRuntime.emptyArgs;
         }
         Object[] result = new Object[len];
+        NativeArray array = object instanceof NativeArray ? (NativeArray) object : null;
         for (int i = 0; i < len; i++) {
-            Object elem = ScriptableObject.getProperty(object, i);
+            Object elem = array != null ? array.getPlainElement(i) : Scriptable.NOT_FOUND;
+            if (elem == Scriptable.NOT_FOUND) {
+                elem = ScriptableObject.getProperty(object, i);
+            }
             result[i] = (elem == Scriptable.NOT_FOUND) ? Undefined.instance : elem;
         }
         return result;

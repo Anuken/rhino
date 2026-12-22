@@ -8,6 +8,7 @@ package rhino;
  * far. This object can change at any time if other threads run the same code.
  */
 final class JavaSite {
+    private static final Plain NO_PLAIN = new Plain(null, null);
     private static final int MAX_ENTRIES = 6;
 
     // on iOS, reading fields of other classes checks if they're initialized
@@ -15,7 +16,9 @@ final class JavaSite {
 
     private final String name;
     private final boolean call;
-    private Plain plain;
+    private Plain plain = NO_PLAIN;
+    // the last class of objects that aren't Java objects
+    private Class<?> scriptClass;
     private Entry first;
     private int entries;
 
@@ -61,18 +64,22 @@ final class JavaSite {
             f.javaObject = f.java;
             f.javaWrapper = null;
             Plain plain = this.plain;
-            if (plain != null && plain.type == f.javaClass) {
+            if (plain.type == f.javaClass) {
                 return plain.member;
             }
-        } else {
-            Entry entry = first;
-            if (entry != null && entry.wrapperClass == object.getClass()) {
-                NativeJavaObject wrapper = (NativeJavaObject) object;
-                if (entry.members == wrapper.members) {
-                    f.javaObject = wrapper.javaObject;
-                    f.javaWrapper = wrapper;
-                    return entry.member;
-                }
+            return search(f, object);
+        }
+        Entry entry = first;
+        if (entry == null) {
+            if (scriptClass == object.getClass()) {
+                return null;
+            }
+        } else if (entry.wrapperClass == object.getClass()) {
+            NativeJavaObject wrapper = (NativeJavaObject) object;
+            if (entry.members == wrapper.members) {
+                f.javaObject = wrapper.javaObject;
+                f.javaWrapper = wrapper;
+                return entry.member;
             }
         }
         return search(f, object);
@@ -81,6 +88,7 @@ final class JavaSite {
     private JavaMember search(TreeFrame f, Object object) {
         if (object != JAVA) {
             if (!(object instanceof NativeJavaObject)) {
+                scriptClass = object.getClass();
                 return null;
             }
             NativeJavaObject wrapper = (NativeJavaObject) object;

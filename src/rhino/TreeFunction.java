@@ -92,7 +92,7 @@ final class TreeFunction {
         TreeFrame caller = TreeFrame.current(cx);
         TreeFrame f = caller.takeCallee(frameSize);
         if (!collectsArguments) {
-            System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, paramCount));
+            copyArguments(args, f.vars, paramCount);
         }
         caller.putCallee(f);
         try {
@@ -166,10 +166,17 @@ final class TreeFunction {
         return result;
     }
 
+    /** There are usually too few arguments for arraycopy to be faster. */
+    static void copyArguments(Object[] args, Object[] vars, int paramCount) {
+        for (int i = Math.min(args.length, paramCount) - 1; i >= 0; i--) {
+            vars[i] = args[i];
+        }
+    }
+
     private void prepare(TreeFrame f, Object[] args) {
         if (activation) {
             // some parameters may not be read from the activation
-            System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, paramCount));
+            copyArguments(args, f.vars, paramCount);
             JSFunction function = (JSFunction) f.function;
             f.scope =
                     isArrow
@@ -181,7 +188,7 @@ final class TreeFunction {
             return;
         }
         int fixed = paramCount - 1;
-        System.arraycopy(args, 0, f.vars, 0, Math.min(args.length, fixed));
+        copyArguments(args, f.vars, fixed);
         Object[] rest = ScriptRuntime.emptyArgs;
         if (args.length > fixed) {
             rest = new Object[args.length - fixed];

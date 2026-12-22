@@ -38,9 +38,8 @@ final class TreeCompiler {
     // statements whose jumps to labels are set once all labels are known
     private final ArrayList<Runnable> fixups = new ArrayList<>();
     private final IdentityHashMap<Node, Integer> localBlocks = new IdentityHashMap<>();
-    // for each constant initialized once, the index of the variable that tells if it is, counted
-    // from the end of the variables and temporaries
-    // variables that tell if constants set in several places are initialized
+    // for each constant set in several places, the index of the variable that tells if it is
+    // initialized, counted from the end of the variables and temporaries
     private final HashMap<Integer, Integer> initializedVars = new HashMap<>();
     // constants that are set somewhere
     private final HashSet<Integer> constants = new HashSet<>();
