@@ -40,6 +40,24 @@ final class ObjectLayout {
         }
     }
 
+    /**
+     * Returns the layout of an object literal with these keys, or null if an object with them isn't
+     * plain or two are the same.
+     */
+    static ObjectLayout forLiteral(Object[] ids) {
+        ObjectLayout result = EMPTY;
+        for (int i = 0; i < ids.length && result != null; i++) {
+            if (!(ids[i] instanceof String)
+                    || ids[i].equals(NativeObject.PROTO_PROPERTY)
+                    || ScriptRuntime.indexFromString((String) ids[i]) >= 0
+                    || result.indexOf((String) ids[i]) >= 0) {
+                return null;
+            }
+            result = result.with((String) ids[i], true);
+        }
+        return result;
+    }
+
     /** Returns the index of a property, or -1. */
     int indexOf(String name) {
         byte[] table = this.table;

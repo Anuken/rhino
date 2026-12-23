@@ -37,12 +37,19 @@ final class ObjectSlotMap implements SlotMap<Scriptable> {
         return index < 0 ? Scriptable.NOT_FOUND : get(index);
     }
 
-    private Object get(int index) {
+    /** Returns the value of a property. */
+    Object get(int index) {
         Object value = values[index];
         if (value == NUMBER) {
             return ScriptRuntime.wrapNumber(nums[index]);
         }
         return value instanceof StandardSlot ? ((StandardSlot<?>) value).stored() : value;
+    }
+
+    /** Returns the value of a property, or NOT_FOUND if it's a primitive number or in a slot. */
+    Object getStored(int index) {
+        Object value = values[index];
+        return value == NUMBER || value instanceof StandardSlot ? Scriptable.NOT_FOUND : value;
     }
 
     /** Returns the value of a property like {@link TreeNode#eval}. The frame may be null. */

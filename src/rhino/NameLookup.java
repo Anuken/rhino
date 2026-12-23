@@ -116,6 +116,36 @@ final class NameLookup {
         return search(f);
     }
 
+    /** Like {@link #read}, but returns numbers as objects. */
+    Object get(VarScope scope) {
+        if (scope == direct && version == SlotMapOwner.bindingsVersion) {
+            return getValue();
+        }
+        return search(scope);
+    }
+
+    private Object getValue() {
+        Slot<?> slot = this.slot;
+        Object value = slot != null ? slot.stored() : constant;
+        return value == UNINITIALIZED ? NOT_FOUND : value;
+    }
+
+    private Object search(VarScope scope) {
+        scope = skip(scope);
+        if (layout != null) {
+            ScopeSlotMap map =
+                    scope instanceof ScopeObject ? ((ScopeObject) scope).scopeMap : null;
+            if (map == null || map.layout != layout) {
+                return NOT_FOUND;
+            }
+            Object value = map.get(index);
+            return value == UNINITIALIZED ? NOT_FOUND : value;
+        }
+        return scope != null && scope == outer && version == SlotMapOwner.bindingsVersion
+                ? getValue()
+                : NOT_FOUND;
+    }
+
     private Object search(TreeFrame f) {
         VarScope scope = skip(f.scope);
         Object value;

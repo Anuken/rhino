@@ -217,6 +217,16 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
         return top;
     }
 
+    /** Called by compiled code with an object from {@link #createObject} once it's constructed. */
+    public void finishInstance(Scriptable object) {
+        descriptor.finishInstance(object);
+    }
+
+    @Override
+    NativeObject newInstance(Context cx) {
+        return descriptor.newInstance(cx);
+    }
+
     @Override
     public Scriptable construct(Context cx, Object nt, VarScope s, Object[] args) {
         if (!ScriptRuntime.hasTopCall(cx)) {
@@ -240,24 +250,16 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
             return constructClass(cx, nt, s, args);
         }
 
-        TreeFunction tree = descriptor.getConstructorTree();
-        ObjectSlotMap map = null;
         // built-in constructors create their result themselves
         var thisObj =
                 homeObject == null && !ClassDescriptor.isBuiltIn(descriptor.getConstructor())
                         ? this.createObject(cx, s, nt)
                         : null;
 
-        if (tree != null && thisObj != null) {
-            map = tree.prepareInstance(thisObj);
-        }
-
         // Pass `this` in as new.target for now. This can change when
         // the public `construct` signature changes.
         var res = descriptor.getConstructor().execute(cx, this, nt, s, thisObj, args);
-        if (map != null) {
-            tree.finishInstance(map);
-        }
+        descriptor.finishInstance(thisObj);
         if (res instanceof Scriptable) {
             thisObj = (Scriptable) res;
         }
@@ -274,13 +276,9 @@ public class JSFunction extends BaseFunction implements ScriptOrFn<JSFunction> {
                     descriptor.getConstructor().execute(cx, this, nt, s, null, args));
         }
         Scriptable thisObj = createObject(cx, s, nt);
-        TreeFunction tree = descriptor.getConstructorTree();
-        ObjectSlotMap map = tree != null ? tree.prepareInstance(thisObj) : null;
         ClassRuntime.initializeInstance(cx, s, thisObj, this);
         var res = descriptor.getConstructor().execute(cx, this, nt, s, thisObj, args);
-        if (map != null) {
-            tree.finishInstance(map);
-        }
+        descriptor.finishInstance(thisObj);
         return res instanceof Scriptable && !Undefined.isUndefined(res)
                 ? (Scriptable) res
                 : thisObj;

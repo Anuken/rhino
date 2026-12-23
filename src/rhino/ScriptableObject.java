@@ -147,6 +147,11 @@ public abstract class ScriptableObject extends SlotMapOwner<Scriptable>
         super(0);
     }
 
+    ScriptableObject(ObjectSlotMap map) {
+        super(map);
+        objectMap = map;
+    }
+
     public ScriptableObject(VarScope scope, Scriptable prototype) {
         super(0);
         if (scope == null) throw new IllegalArgumentException();

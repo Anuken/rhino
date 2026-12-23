@@ -140,16 +140,35 @@ public class SubclassingAdapterFactory implements AdapterFactory {
             unboxAndReturn(cfw, m.getReturnType());
             cfw.stopMethod(local);
 
-            if (!Modifier.isAbstract(m.getModifiers()) && !m.getDeclaringClass().isInterface()) {
+            if (!Modifier.isAbstract(m.getModifiers())) {
                 cfw.startMethod("super$" + i, desc, ClassFileWriter.ACC_PUBLIC);
                 cfw.add(ByteCode.ALOAD_0);
                 local = loadArgs(cfw, params);
-                cfw.addInvoke(ByteCode.INVOKESPECIAL, superName, m.getName(), desc);
+                Class<?> superInterface = superInterface(m, superClass, interfaces);
+                if (superInterface != null) {
+                    cfw.addInvokeSpecialInterface(
+                            superInterface.getName().replace('.', '/'), m.getName(), desc);
+                } else {
+                    cfw.addInvoke(ByteCode.INVOKESPECIAL, superName, m.getName(), desc);
+                }
                 returnValue(cfw, m.getReturnType());
                 cfw.stopMethod(local);
             }
         }
         return cfw.toByteArray();
+    }
+
+    /** Returns the implemented interface that has a default method, unless the superclass has it. */
+    private static Class<?> superInterface(
+            Method method, Class<?> superClass, Class<?>[] interfaces) {
+        Class<?> declaring = method.getDeclaringClass();
+        if (declaring.isAssignableFrom(superClass)) return null;
+        for (Class<?> i : interfaces) {
+            for (Method inherited : i.getMethods()) {
+                if (inherited.equals(method)) return i;
+            }
+        }
+        throw new IllegalArgumentException("not inherited: " + method);
     }
 
     private static int loadArgs(ClassFileWriter cfw, Class<?>[] params) {

@@ -642,6 +642,14 @@ public class Codegen implements Evaluator {
                 cfw.getClassName(),
                 getBodyMethodName(ofn.fnode),
                 getBodyMethodSignature(ofn.fnode));
+        cfw.addALoad(1);
+        cfw.add(ByteCode.CHECKCAST, Codegen.JSFUNCTION_CLASS_NAME);
+        cfw.addALoad(firstLocal);
+        cfw.addInvoke(
+                ByteCode.INVOKEVIRTUAL,
+                Codegen.JSFUNCTION_CLASS_NAME,
+                "finishInstance",
+                "(Lrhino/Scriptable;)V");
         int exitLabel = cfw.acquireLabel();
         cfw.add(ByteCode.DUP); // make a copy of direct call result
         cfw.add(ByteCode.INSTANCEOF, "rhino/Scriptable");

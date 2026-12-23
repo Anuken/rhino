@@ -165,7 +165,7 @@ final class NativeMath extends ScriptableObject {
         // abs(-0.0) should be 0.0, but -0.0 < 0.0 == false
         x = (x == 0.0) ? 0.0 : (x < 0.0) ? -x : x;
 
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object acos(
@@ -176,7 +176,7 @@ final class NativeMath extends ScriptableObject {
         } else {
             x = Double.NaN;
         }
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object acosh(
@@ -212,7 +212,7 @@ final class NativeMath extends ScriptableObject {
         } else {
             x = Double.NaN;
         }
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object asinh(
@@ -254,7 +254,7 @@ final class NativeMath extends ScriptableObject {
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.atan(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object atanh(
@@ -294,21 +294,21 @@ final class NativeMath extends ScriptableObject {
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.atan2(x, ScriptRuntime.toNumber(args, 1));
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object cbrt(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.cbrt(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object ceil(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.ceil(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object clz32(
@@ -354,14 +354,14 @@ final class NativeMath extends ScriptableObject {
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Double.isInfinite(x) ? Double.NaN : Math.cos(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object cosh(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.cosh(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object exp(
@@ -371,21 +371,21 @@ final class NativeMath extends ScriptableObject {
                 (x == Double.POSITIVE_INFINITY)
                         ? x
                         : (x == Double.NEGATIVE_INFINITY) ? 0.0 : Math.exp(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object expm1(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.expm1(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object floor(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.floor(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object f16round(
@@ -398,8 +398,8 @@ final class NativeMath extends ScriptableObject {
 
         // Handle special cases
         if (Double.isNaN(x)) return ScriptRuntime.NaNobj;
-        if (x == 0.0) return ScriptRuntime.wrapNumber(x); // Preserve sign of zero
-        if (Double.isInfinite(x)) return ScriptRuntime.wrapNumber(x);
+        if (x == 0.0) return ScriptRuntime.wrapResult(x); // Preserve sign of zero
+        if (Double.isInfinite(x)) return ScriptRuntime.wrapResult(x);
 
         // Extract components from double precision
         long bits = Double.doubleToLongBits(x);
@@ -412,7 +412,7 @@ final class NativeMath extends ScriptableObject {
 
         // Handle overflow to infinity
         if (exponent >= 31) {
-            return ScriptRuntime.wrapNumber(
+            return ScriptRuntime.wrapResult(
                     (sign != 0) ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY);
         }
 
@@ -428,18 +428,18 @@ final class NativeMath extends ScriptableObject {
     private static Object handleSubnormalF16(int sign, int exponent, long mantissa) {
         // Values below 2^-24 underflow to zero
         if (exponent < -10) {
-            return ScriptRuntime.wrapNumber((sign != 0) ? -0.0 : 0.0);
+            return ScriptRuntime.wrapResult((sign != 0) ? -0.0 : 0.0);
         }
 
         // Special case: exactly 2^-25 rounds to zero (ties-to-even)
         if (exponent == -10 && mantissa == 0) {
-            return ScriptRuntime.wrapNumber((sign != 0) ? -0.0 : 0.0);
+            return ScriptRuntime.wrapResult((sign != 0) ? -0.0 : 0.0);
         }
 
         // Special case: slightly above 2^-25 rounds to 2^-24
         if (exponent == -10 && mantissa > 0) {
             double smallestSubnormal = 0x1.0p-24; // 2^-24
-            return ScriptRuntime.wrapNumber((sign != 0) ? -smallestSubnormal : smallestSubnormal);
+            return ScriptRuntime.wrapResult((sign != 0) ? -smallestSubnormal : smallestSubnormal);
         }
 
         // Convert to subnormal representation
@@ -460,18 +460,18 @@ final class NativeMath extends ScriptableObject {
 
         // Reconstruct subnormal value
         if (mantissa == 0) {
-            return ScriptRuntime.wrapNumber((sign != 0) ? -0.0 : 0.0);
+            return ScriptRuntime.wrapResult((sign != 0) ? -0.0 : 0.0);
         }
 
         // Check for overflow to normal range
         if (mantissa >= (1L << 10)) {
             // Smallest normal = 2^-14
-            return ScriptRuntime.wrapNumber((sign != 0) ? -6.103515625e-5 : 6.103515625e-5);
+            return ScriptRuntime.wrapResult((sign != 0) ? -6.103515625e-5 : 6.103515625e-5);
         }
 
         // Subnormal value = 2^-14 * (mantissa / 1024)
         double value = Math.scalb(mantissa / 1024.0, -14);
-        return ScriptRuntime.wrapNumber((sign != 0) ? -value : value);
+        return ScriptRuntime.wrapResult((sign != 0) ? -value : value);
     }
 
     private static Object handleNormalF16(int sign, int exponent, long mantissa) {
@@ -496,7 +496,7 @@ final class NativeMath extends ScriptableObject {
             mantissa = 0;
             exponent++;
             if (exponent >= 31) {
-                return ScriptRuntime.wrapNumber(
+                return ScriptRuntime.wrapResult(
                         (sign != 0) ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY);
             }
         }
@@ -507,7 +507,7 @@ final class NativeMath extends ScriptableObject {
     private static Object reconstructNormalF16(int sign, int exponent, long mantissa) {
         long resultBits =
                 ((long) sign << 63) | (((long) (exponent + 1023 - 15)) << 52) | (mantissa << 42);
-        return ScriptRuntime.wrapNumber(Double.longBitsToDouble(resultBits));
+        return ScriptRuntime.wrapResult(Double.longBitsToDouble(resultBits));
     }
 
     private static Object fround(
@@ -515,7 +515,7 @@ final class NativeMath extends ScriptableObject {
         double x = ScriptRuntime.toNumber(args, 0);
         // Rely on Java to truncate down to a "float" here"
         float fx = (float) x;
-        return ScriptRuntime.wrapNumber(fx);
+        return ScriptRuntime.wrapResult(fx);
     }
 
     // Same algorithm as V8: scale every value by the largest magnitude so the
@@ -571,7 +571,7 @@ final class NativeMath extends ScriptableObject {
         int x = ScriptRuntime.toInt32(args, 0);
         int y = ScriptRuntime.toInt32(args, 1);
 
-        return ScriptRuntime.wrapNumber(x * y);
+        return ScriptRuntime.wrapResult(x * y);
     }
 
     private static Object log(
@@ -579,27 +579,27 @@ final class NativeMath extends ScriptableObject {
         double x = ScriptRuntime.toNumber(args, 0);
         // Java's log(<0) = -Infinity; we need NaN
         x = (x < 0) ? Double.NaN : Math.log(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object log1p(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.log1p(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object log10(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.log10(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object log2(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
-        return ScriptRuntime.wrapNumber(log2(x));
+        return ScriptRuntime.wrapResult(log2(x));
     }
 
     /**
@@ -674,7 +674,7 @@ final class NativeMath extends ScriptableObject {
             // if (x < d) x = d; does not work due to -0.0 >= +0.0
             x = Math.max(x, d);
         }
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object min(
@@ -685,14 +685,14 @@ final class NativeMath extends ScriptableObject {
             // if (x < d) x = d; does not work due to -0.0 >= +0.0
             x = Math.min(x, d);
         }
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     // See Ecma 15.8.2.13
     private static Object pow(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
-        return ScriptRuntime.wrapNumber(pow(x, ScriptRuntime.toNumber(args, 1)));
+        return ScriptRuntime.wrapResult(pow(x, ScriptRuntime.toNumber(args, 1)));
     }
 
     private static double pow(double x, double y) {
@@ -751,12 +751,12 @@ final class NativeMath extends ScriptableObject {
 
     private static Object random(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
-        return ScriptRuntime.wrapNumber(Math.random());
+        return ScriptRuntime.wrapResult(Math.random());
     }
 
     private static Object round(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
-        return ScriptRuntime.wrapNumber(round(ScriptRuntime.toNumber(args, 0)));
+        return ScriptRuntime.wrapResult(round(ScriptRuntime.toNumber(args, 0)));
     }
 
     private static double round(double x) {
@@ -798,41 +798,41 @@ final class NativeMath extends ScriptableObject {
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Double.isInfinite(x) ? Double.NaN : Math.sin(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object sinh(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.sinh(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object sqrt(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.sqrt(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object tan(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.tan(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object tanh(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = Math.tanh(x);
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 
     private static Object trunc(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
         double x = ScriptRuntime.toNumber(args, 0);
         x = ((x < 0.0) ? Math.ceil(x) : Math.floor(x));
-        return ScriptRuntime.wrapNumber(x);
+        return ScriptRuntime.wrapResult(x);
     }
 }

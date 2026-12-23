@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import rhino.classfile.ByteCode;
 import rhino.classfile.ClassFileWriter;
+import rhino.CodeSite;
 import rhino.CompilerEnvirons;
 import rhino.Context;
 import rhino.Intrinsics;
@@ -2329,32 +2330,7 @@ class BodyCodegen {
             return;
         }
 
-        // load array to store array literal objects
-        if (isGenerator) {
-            // TODO: this is actually only necessary if the yield operation is
-            // a child of this array or its children (bug 757410)
-            for (int i = 0; i != count; ++i) {
-                generateExpression(child, node);
-                child = child.getNext();
-            }
-            addNewObjectArray(count);
-            for (int i = 0; i != count; ++i) {
-                cfw.add(ByteCode.DUP_X1);
-                cfw.add(ByteCode.SWAP);
-                cfw.addPush(count - i - 1);
-                cfw.add(ByteCode.SWAP);
-                cfw.add(ByteCode.AASTORE);
-            }
-        } else {
-            addNewObjectArray(count);
-            for (int i = 0; i != count; ++i) {
-                cfw.add(ByteCode.DUP);
-                cfw.addPush(i);
-                generateExpression(child, node);
-                cfw.add(ByteCode.AASTORE);
-                child = child.getNext();
-            }
-        }
+        addArrayOfValues(node, child, count);
         int[] skipIndexes = (int[]) node.getProp(Node.SKIP_INDEXES_PROP);
         if (skipIndexes == null) {
             cfw.add(ByteCode.ACONST_NULL);
@@ -2710,6 +2686,46 @@ class BodyCodegen {
         }
     }
 
+    /** Returns the names of the properties of a literal if they are all plain, or null. */
+    private static String joinPlainNames(Node child, Object[] properties, int count) {
+        for (; child != null; child = child.getNext()) {
+            int type = child.getType();
+            if (type == Token.DOTDOTDOT || type == Token.GET || type == Token.SET) {
+                return null;
+            }
+        }
+        return CodeSite.joinNames(count == 0 ? ScriptRuntime.emptyArgs : properties);
+    }
+
+    /** Loads an array with the values of the children of a literal. */
+    private void addArrayOfValues(Node node, Node child, int count) {
+        if (isGenerator) {
+            // TODO: this is actually only necessary if the yield operation is
+            // a child of this array or its children (bug 757410)
+            for (int i = 0; i != count; ++i) {
+                addLoadPropertyValue(node, child);
+                child = child.getNext();
+            }
+            addNewObjectArray(count);
+            for (int i = 0; i != count; ++i) {
+                cfw.add(ByteCode.DUP_X1);
+                cfw.add(ByteCode.SWAP);
+                cfw.addPush(count - i - 1);
+                cfw.add(ByteCode.SWAP);
+                cfw.add(ByteCode.AASTORE);
+            }
+        } else {
+            addNewObjectArray(count);
+            for (int i = 0; i != count; ++i) {
+                cfw.add(ByteCode.DUP);
+                cfw.addPush(i);
+                addLoadPropertyValue(node, child);
+                cfw.add(ByteCode.AASTORE);
+                child = child.getNext();
+            }
+        }
+    }
+
     private void visitObjectLiteral(Node node, Node child, boolean topLevel) {
         Object[] properties = (Object[]) node.getProp(Node.OBJECT_IDS_PROP);
         int count = properties == null ? 0 : properties.length;
@@ -2748,23 +2764,56 @@ class BodyCodegen {
             return;
         }
 
+        String names = joinPlainNames(child, properties, count);
         cfw.addALoad(contextLocal);
         cfw.addALoad(variableObjectLocal);
-        cfw.addInvoke(
-                ByteCode.INVOKEVIRTUAL,
-                "rhino/Context",
-                "newObject",
-                "(Lrhino/VarScope;)Lrhino/Scriptable;");
+        if (names != null) {
+            cfw.addInvoke(
+                    ByteCode.INVOKESTATIC,
+                    "rhino/CodeSite",
+                    "newLiteral",
+                    "(Lrhino/Context;Lrhino/VarScope;)Lrhino/Scriptable;");
+        } else {
+            cfw.addInvoke(
+                    ByteCode.INVOKEVIRTUAL,
+                    "rhino/Context",
+                    "newObject",
+                    "(Lrhino/VarScope;)Lrhino/Scriptable;");
+        }
         cfw.add(ByteCode.DUP);
         int outerHomeObjectLocal = savedHomeObjectLocal;
         savedHomeObjectLocal = getNewWordLocal();
         cfw.addAStore(savedHomeObjectLocal);
         cfw.add(ByteCode.DUP);
 
-        addLoadProperties(node, child, properties, count);
+        if (names != null) {
+            addArrayOfValues(node, child, count);
+        } else {
+            addLoadProperties(node, child, properties, count);
+        }
         // A generator saves the live locals at each yield, so the local must not leak
         releaseWordLocal(savedHomeObjectLocal);
         savedHomeObjectLocal = outerHomeObjectLocal;
+
+        if (names != null) {
+            // stack: [object, values]
+            codegen.pushSite(cfw);
+            cfw.addPush(names);
+            cfw.addALoad(contextLocal);
+            cfw.addALoad(variableObjectLocal);
+            addOptRuntimeInvoke(
+                    "fillLiteral",
+                    "("
+                            + "Lrhino/Scriptable;"
+                            + "[Ljava/lang/Object;"
+                            + "[Lrhino/CodeSite;"
+                            + "I"
+                            + "Ljava/lang/String;"
+                            + "Lrhino/Context;"
+                            + "Lrhino/VarScope;"
+                            + ")V");
+            return;
+        }
 
         // stack: [store]
         cfw.add(ByteCode.DUP); // stack: [store, store]
@@ -2863,21 +2912,22 @@ class BodyCodegen {
         cfw.add(ByteCode.DUP);
         addOptRuntimeInvoke("isNullOrUndefined", "(Ljava/lang/Object;)Z");
         cfw.add(ByteCode.IFEQ, doCallLabel);
+        int stackTop = cfw.getStackTop();
 
         // target is null, so push undefined and jump to end
-        cfw.add(ByteCode.POP);
         addTakeLookupThis();
+        cfw.add(ByteCode.POP);
         cfw.add(ByteCode.POP);
         Codegen.pushUndefined(cfw);
         cfw.add(ByteCode.GOTO, afterLabel);
 
         // Make the call
-        cfw.markLabel(doCallLabel);
-        cfw.addALoad(contextLocal);
-        cfw.add(ByteCode.SWAP);
-        // stack: ... cx target
+        cfw.markLabel(doCallLabel, (short) stackTop);
         addTakeLookupThis();
         addToCallable();
+        cfw.addALoad(contextLocal);
+        cfw.add(ByteCode.DUP_X2);
+        cfw.add(ByteCode.POP);
         // stack: ... cx functionObj thisObj
 
         child = child.getNext();
@@ -2922,15 +2972,16 @@ class BodyCodegen {
             cfw.add(ByteCode.DUP);
             addOptRuntimeInvoke("isNullOrUndefined", "(Ljava/lang/Object;)Z");
             cfw.add(ByteCode.IFEQ, doCallLabel);
+            int stackTop = cfw.getStackTop();
 
             // If target is null, so return undefined and do nothing else
-            cfw.add(ByteCode.POP);
             addTakeLookupThis();
+            cfw.add(ByteCode.POP);
             cfw.add(ByteCode.POP);
             Codegen.pushUndefined(cfw);
             cfw.add(ByteCode.GOTO, afterLabel);
 
-            cfw.markLabel(doCallLabel);
+            cfw.markLabel(doCallLabel, (short) stackTop);
         }
         addTakeLookupThis();
         // stack: ... target thisObj
@@ -3046,16 +3097,8 @@ class BodyCodegen {
                     "getThisObj",
                     "(Ljava/lang/Object;)Ljava/lang/Object;");
         } else {
-            cfw.add(ByteCode.DUP);
-            cfw.addALoad(contextLocal);
-            cfw.addALoad(variableObjectLocal);
-            cfw.addInvoke(
-                    ByteCode.INVOKEVIRTUAL,
-                    "rhino/BaseFunction",
-                    "createObject",
-                    "(Lrhino/Context;"
-                            + "Lrhino/VarScope;"
-                            + ")Lrhino/Scriptable;");
+            // the direct constructor creates it
+            cfw.add(ByteCode.ACONST_NULL);
         }
         cfw.addAStore(thisObjLocal);
         cfw.addALoad(contextLocal);
@@ -3109,16 +3152,6 @@ class BodyCodegen {
                         ? codegen.getDirectCtorName(target.fnode)
                         : codegen.getBodyMethodName(target.fnode),
                 codegen.getBodyMethodSignature(target.fnode));
-        if (type == Token.NEW) {
-            int exitLabel = cfw.acquireLabel();
-            cfw.add(ByteCode.DUP); // make a copy of direct call result
-            cfw.add(ByteCode.INSTANCEOF, "rhino/Scriptable");
-            cfw.add(ByteCode.IFNE, exitLabel);
-            // If the constructor did not return a Scriptable we pass back the `this` we passed in.
-            cfw.add(ByteCode.POP);
-            cfw.addALoad(thisObjLocal);
-            cfw.markLabel(exitLabel);
-        }
         cfw.add(ByteCode.GOTO, beyond);
 
         cfw.markLabel(regularCall);
@@ -3245,7 +3278,8 @@ class BodyCodegen {
 
     /**
      * Generate code to look up the target of a call, see ScriptRuntime.getPropCallTarget. The
-     * target is left on the stack, and its this object in the context for addTakeLookupThis.
+     * target is left on the stack, above the this object it usually has. If it has another one,
+     * that is left in the context for addTakeLookupThis.
      */
     private void generateCallTarget(Node node, Node parent) {
         // Place on stack (function object, function this) pair
@@ -3263,6 +3297,7 @@ class BodyCodegen {
                     Node id = target.getNext();
                     if (type == Token.GETPROP) {
                         String property = id.getString();
+                        cfw.add(ByteCode.DUP);
                         cfw.addALoad(contextLocal);
                         cfw.addALoad(variableObjectLocal);
                         String propAccessType =
@@ -3284,6 +3319,8 @@ class BodyCodegen {
                                         + "Lrhino/VarScope;"
                                         + "Z"
                                         + ")Ljava/lang/Object;");
+                        cfw.add(ByteCode.ACONST_NULL);
+                        cfw.add(ByteCode.SWAP);
                     }
                     break;
                 }
@@ -3291,6 +3328,7 @@ class BodyCodegen {
             case Token.NAME:
                 {
                     String name = node.getString();
+                    addUndefinedThis();
                     cfw.addALoad(variableObjectLocal);
                     cfw.addALoad(contextLocal);
                     String propAccessType =
@@ -3312,18 +3350,30 @@ class BodyCodegen {
                     }
                     cfw.addALoad(contextLocal);
                     cfw.addPush(isOptionalChainingCall);
-                    addScriptRuntimeInvoke(
-                            "getValueCallTarget",
+                    addOptRuntimeInvoke(
+                            "getUsualCallTarget",
                             "(Ljava/lang/Object;Lrhino/Context;Z)Ljava/lang/Object;");
+                    addUndefinedThis();
+                    cfw.add(ByteCode.SWAP);
                     break;
                 }
         }
     }
 
-    /** Pushes the this object left by generateCallTarget. */
+    private void addUndefinedThis() {
+        cfw.add(
+                ByteCode.GETSTATIC,
+                "rhino/Undefined",
+                "SCRIPTABLE_UNDEFINED",
+                "Lrhino/Scriptable;");
+    }
+
+    /** Replaces the usual this object below the call target with the actual one above it. */
     private void addTakeLookupThis() {
+        cfw.add(ByteCode.SWAP);
         cfw.addALoad(contextLocal);
-        addScriptRuntimeInvoke("takeLookupThis", "(Lrhino/Context;)Ljava/lang/Object;");
+        addScriptRuntimeInvoke(
+                "takeLookupThis", "(Ljava/lang/Object;Lrhino/Context;)Ljava/lang/Object;");
     }
 
     /** Turns the call target below the this object on the stack into its function. */
@@ -4135,15 +4185,19 @@ class BodyCodegen {
                 break;
             case Token.NAME:
                 cfw.addALoad(variableObjectLocal);
-                cfw.addPush(child.getString()); // push name
                 cfw.addALoad(contextLocal);
                 cfw.addPush(incrDecrMask);
-                addScriptRuntimeInvoke(
-                        "nameIncrDecr",
+                codegen.pushSite(cfw);
+                cfw.addPush(child.getString());
+                addOptRuntimeInvoke(
+                        "nameIncrement",
                         "(Lrhino/VarScope;"
-                                + "Ljava/lang/String;"
                                 + "Lrhino/Context;"
-                                + "I)Ljava/lang/Object;");
+                                + "I"
+                                + "[Lrhino/CodeSite;"
+                                + "I"
+                                + "Ljava/lang/String;"
+                                + ")Ljava/lang/Object;");
                 break;
             case Token.GETPROPNOWARN:
                 throw Kit.codeBug();
@@ -4151,17 +4205,21 @@ class BodyCodegen {
                 {
                     Node getPropChild = child.getFirstChild();
                     generateExpression(getPropChild, node);
-                    generateExpression(getPropChild.getNext(), node);
                     cfw.addALoad(contextLocal);
                     cfw.addALoad(variableObjectLocal);
                     cfw.addPush(incrDecrMask);
-                    addScriptRuntimeInvoke(
-                            "propIncrDecr",
+                    codegen.pushSite(cfw);
+                    cfw.addPush(getPropChild.getNext().getString());
+                    addOptRuntimeInvoke(
+                            "propIncrement",
                             "(Ljava/lang/Object;"
-                                    + "Ljava/lang/String;"
                                     + "Lrhino/Context;"
                                     + "Lrhino/VarScope;"
-                                    + "I)Ljava/lang/Object;");
+                                    + "I"
+                                    + "[Lrhino/CodeSite;"
+                                    + "I"
+                                    + "Ljava/lang/String;"
+                                    + ")Ljava/lang/Object;");
                     break;
                 }
             case Token.GETELEM:

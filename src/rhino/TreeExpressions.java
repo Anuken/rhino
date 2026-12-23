@@ -1573,18 +1573,12 @@ final class TreeExpressions {
         }
 
         private ObjectLayout findLayout() {
-            ObjectLayout result = ObjectLayout.EMPTY;
-            for (int i = 0; i < ids.length && result != null; i++) {
-                if (kinds[i] != VALUE
-                        || !(ids[i] instanceof String)
-                        || ids[i].equals(NativeObject.PROTO_PROPERTY)
-                        || ScriptRuntime.indexFromString((String) ids[i]) >= 0
-                        || result.indexOf((String) ids[i]) >= 0) {
+            for (byte kind : kinds) {
+                if (kind != VALUE) {
                     return null;
                 }
-                result = result.with((String) ids[i], true);
             }
-            return result;
+            return ObjectLayout.forLiteral(ids);
         }
 
         private Object createPlain(TreeFrame f, ScriptableObject object) {

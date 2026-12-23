@@ -38,8 +38,8 @@ repositories{
 }
 
 dependencies{
-    //Android 5.0 (API 21) is the oldest supported platform, and iOS (RoboVM) has a similar standard library
-    signature 'net.sf.androidscents.signature:android-api-level-21:5.0.1_r2@signature'
+    //Android 8.0 (API 26) is the oldest supported platform, and iOS (RoboVM) has most of its standard library
+    signature 'net.sf.androidscents.signature:android-api-level-26:8.0.0_r2@signature'
 
     testImplementation platform('org.junit:junit-bom:5.10.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'

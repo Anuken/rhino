@@ -34,7 +34,10 @@ public interface AdapterFactory {
      */
     Object newInstance(Class<?> adapterClass, Constructor<?> constructor, Object[] args, Handler handler);
 
-    /** Calls the superclass's implementation of an overridden method. */
+    /**
+     * Calls the inherited implementation of an overridden method, which is a default method if an
+     * interface declares it.
+     */
     Object invokeSuper(Object adapter, Method method, Object[] args);
 
     interface Handler {

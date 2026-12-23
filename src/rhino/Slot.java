@@ -23,6 +23,12 @@ public abstract class Slot<T extends PropHolder<T>> {
         return value == TreeNode.NUMBER ? ScriptRuntime.wrapNumber(number) : value;
     }
 
+    /** Returns the value in this slot, or NOT_FOUND if it's a primitive number. */
+    final Object getStored() {
+        Object value = this.value;
+        return value == TreeNode.NUMBER ? Scriptable.NOT_FOUND : value;
+    }
+
     /** Like {@link #stored}, but returns the value like {@link TreeNode#eval}. */
     final Object read(TreeFrame f) {
         Object value = this.value;

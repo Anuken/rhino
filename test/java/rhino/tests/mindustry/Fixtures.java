@@ -38,6 +38,26 @@ public class Fixtures {
         }
     }
 
+    /** Inherits a default method and redeclares it as abstract. */
+    public interface Undefault extends WithDefault {
+        @Override
+        int b();
+    }
+
+    public interface Sized {
+        default int size(long a, double b) {
+            return (int) (a + b);
+        }
+    }
+
+    /** Implements an interface method, and inherits the default one. */
+    public static class HasDefault implements WithDefault {
+        @Override
+        public int a() {
+            return 3;
+        }
+    }
+
     /** A superclass whose constructor calls an overridable method. */
     public abstract static class Base {
         public int x;

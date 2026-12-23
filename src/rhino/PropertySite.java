@@ -8,6 +8,8 @@ package rhino;
 final class PropertySite {
     // after this many different results, objects here are too different to remember more
     private static final int MAX_MISSES = 32;
+    // how many layouts are remembered at once
+    private static final int MAX_ENTRIES = 4;
 
     // stands for objects without properties, or arrays that only have a length
     private static final ObjectLayout NONE = ObjectLayout.EMPTY.with("length", true);
@@ -15,9 +17,19 @@ final class PropertySite {
     private final String name;
     private final boolean isLength, callsGetters;
     // immutable, as other threads can run the same code
-    private Entry entry = new Entry(null, 0, 0);
-    private Holder holder = new Holder(null, null, 0, 0);
-    private Addition addition = new Addition(null, null, null, 0, 0);
+    private Entry entry = NO_ENTRY;
+    private Holder holder = NO_HOLDER;
+    private Addition addition = NO_ADDITION;
+
+    private static final Slot<Scriptable> NO_SLOT = new StandardSlot<>(null, 0, 0);
+
+    static {
+        NO_SLOT.store(Scriptable.NOT_FOUND);
+    }
+
+    private static final Entry NO_ENTRY = new Entry(null, 0, null);
+    private static final Holder NO_HOLDER = new Holder(null, null, 0, 0);
+    private static final Addition NO_ADDITION = new Addition(null, null, null, null, 0, 0);
 
     /** Where the property is in objects with a layout. */
     private static final class Entry {
@@ -30,9 +42,12 @@ final class PropertySite {
         // the slot instead if it has a getter
         final AccessorSlot accessor;
         final int version;
+        // the one that was found before this, or null
+        final Entry previous;
+        final int count;
 
-        Entry(ObjectLayout layout, int index, int misses) {
-            this(layout, index, null, null, null, 0, misses);
+        Entry(ObjectLayout layout, int index, Entry previous) {
+            this(layout, index, null, null, null, 0, previous);
         }
 
         Entry(
@@ -42,29 +57,40 @@ final class PropertySite {
                 Slot<?> slot,
                 AccessorSlot accessor,
                 int version,
-                int misses) {
+                Entry previous) {
             this.layout = layout;
             this.index = index;
             this.prototype = prototype;
-            this.slot = slot;
+            this.slot = slot == null ? NO_SLOT : slot;
             this.accessor = accessor;
             this.version = version;
-            this.misses = misses;
+            misses = previous == null ? 0 : previous.misses + 1;
+            boolean full = previous == null || previous.count == MAX_ENTRIES;
+            this.previous = full ? null : previous;
+            count = full ? 1 : previous.count + 1;
         }
     }
 
-    /** The layout that objects get by adding the property, unless a prototype has it. */
+    /** The layout that objects get by adding the property. */
     private static final class Addition {
         final ObjectLayout from, to;
         final Scriptable prototype;
+        // that a prototype has, which has to stay writable, or null
+        final Slot<?> inherited;
         final int version;
         final int misses;
 
         Addition(
-                ObjectLayout from, ObjectLayout to, Scriptable prototype, int version, int misses) {
+                ObjectLayout from,
+                ObjectLayout to,
+                Scriptable prototype,
+                Slot<?> inherited,
+                int version,
+                int misses) {
             this.from = from;
             this.to = to;
             this.prototype = prototype;
+            this.inherited = inherited;
             this.version = version;
             this.misses = misses;
         }
@@ -101,11 +127,64 @@ final class PropertySite {
         ObjectSlotMap map = object.objectMap;
         if (map != null) {
             Entry entry = this.entry;
-            if (entry.layout == map.layout && entry.index >= 0) {
-                return map.read(f, entry.index);
+            if (entry.layout == map.layout) {
+                if (entry.index >= 0) {
+                    return map.read(f, entry.index);
+                }
+                Slot<?> slot = entry.slot;
+                if (slot != NO_SLOT
+                        && entry.version == SlotMapOwner.bindingsVersion
+                        && entry.prototype == object.prototypeObject) {
+                    return slot.read(f);
+                }
             }
         }
         return search(f, object);
+    }
+
+    /**
+     * Returns the property if it's a value that isn't a primitive number and where it was last, or
+     * NOT_FOUND. This is small because it's inlined in all compiled code that gets properties.
+     */
+    Object getStored(ScriptableObject object) {
+        ObjectSlotMap map = object.objectMap;
+        if (map != null) {
+            Entry entry = this.entry;
+            if (entry.layout == map.layout) {
+                if (entry.index >= 0) {
+                    return map.getStored(entry.index);
+                } else if (entry.prototype == object.prototypeObject
+                        && entry.version == SlotMapOwner.bindingsVersion) {
+                    return entry.slot.getStored();
+                }
+            }
+        }
+        return Scriptable.NOT_FOUND;
+    }
+
+    /** Like {@link #getStored}, but for all values and places that are remembered. */
+    Object getRemembered(ScriptableObject object) {
+        ObjectSlotMap map = object.objectMap;
+        if (map == null && !(object.slotMap == null && isPlainArray(object))) {
+            Holder holder = this.holder;
+            return holder.object == object && holder.version == SlotMapOwner.bindingsVersion
+                    ? holder.slot.stored()
+                    : Scriptable.NOT_FOUND;
+        }
+        ObjectLayout layout = map == null ? NONE : map.layout;
+        for (Entry entry = this.entry; entry != null; entry = entry.previous) {
+            if (entry.layout == layout) {
+                if (entry.index >= 0) {
+                    return map.get(entry.index);
+                } else if (entry.slot != NO_SLOT
+                        // objects with different prototypes can share a layout
+                        && entry.prototype == object.prototypeObject
+                        && entry.version == SlotMapOwner.bindingsVersion) {
+                    return entry.slot.stored();
+                }
+            }
+        }
+        return Scriptable.NOT_FOUND;
     }
 
     private Object search(TreeFrame f, ScriptableObject object) {
@@ -115,10 +194,11 @@ final class PropertySite {
         if (slots instanceof ObjectSlotMap) {
             map = (ObjectSlotMap) slots;
             layout = map.layout;
-        } else if (!isLength
-                && (slots == null
-                        ? object.getClass() == NativeArray.class
-                        : slots == SlotMapOwner.EMPTY_SLOT_MAP && object.hasPlainProperties())) {
+        } else if (slots == null
+                ? isPlainArray(object)
+                : !isLength
+                        && slots == SlotMapOwner.EMPTY_SLOT_MAP
+                        && object.hasPlainProperties()) {
             layout = NONE;
         } else {
             Holder holder = this.holder;
@@ -126,14 +206,17 @@ final class PropertySite {
                     ? holder.slot.read(f)
                     : findInHolder(f, object, holder.misses);
         }
-        Entry entry = this.entry;
-        if (entry.layout == layout) {
+        Entry first = this.entry;
+        for (Entry entry = first; entry != null; entry = entry.previous) {
+            if (entry.layout != layout) {
+                continue;
+            }
             if (entry.index >= 0) {
                 return map.read(f, entry.index);
             } else if (entry.version == SlotMapOwner.bindingsVersion
                     && entry.prototype == object.prototypeObject) {
                 Slot<?> slot = entry.slot;
-                if (slot != null) {
+                if (slot != NO_SLOT) {
                     return slot.read(f);
                 }
                 return entry.accessor == null
@@ -143,12 +226,12 @@ final class PropertySite {
         }
         int index = layout.indexOf(name);
         if (index >= 0) {
-            if (entry.misses < MAX_MISSES) {
-                this.entry = new Entry(layout, index, entry.misses + 1);
+            if (first.misses < MAX_MISSES) {
+                this.entry = new Entry(layout, index, first);
             }
             return map.read(f, index);
         }
-        if (entry.misses < MAX_MISSES) {
+        if (first.misses < MAX_MISSES) {
             Slot<?> slot = findInherited(object);
             AccessorSlot accessor = null;
             if (slot instanceof AccessorSlot) {
@@ -167,7 +250,7 @@ final class PropertySite {
                                 slot,
                                 accessor,
                                 SlotMapOwner.bindingsVersion,
-                                entry.misses + 1);
+                                first);
                 return slot != null
                         ? slot.read(f)
                         : accessor != null
@@ -176,6 +259,11 @@ final class PropertySite {
             }
         }
         return find(f, object);
+    }
+
+    /** Returns whether this gets a property of an array that isn't there itself. */
+    private boolean isPlainArray(ScriptableObject object) {
+        return !isLength && object.getClass() == NativeArray.class;
     }
 
     private Object findInHolder(TreeFrame f, ScriptableObject object, int misses) {
@@ -286,26 +374,35 @@ final class PropertySite {
         }
         ObjectSlotMap map = (ObjectSlotMap) slots;
         ObjectLayout layout = map.layout;
-        Entry entry = this.entry;
-        if (entry.layout == layout && entry.index >= 0) {
-            return map.write(entry.index, value, num);
+        Entry first = this.entry;
+        for (Entry entry = first; entry != null; entry = entry.previous) {
+            if (entry.layout == layout && entry.index >= 0) {
+                return map.write(entry.index, value, num);
+            }
         }
         Addition addition = this.addition;
         if (addition.from == layout
                 && addition.prototype == object.prototypeObject
-                && addition.version == SlotMapOwner.bindingsVersion) {
+                && addition.version == SlotMapOwner.bindingsVersion
+                && isWritable(addition.inherited)) {
             map.append(object, addition.to, value, num);
             return true;
         }
         int index = layout.indexOf(name);
         if (index >= 0) {
-            if (entry.misses < MAX_MISSES) {
-                this.entry = new Entry(layout, index, entry.misses + 1);
+            if (first.misses < MAX_MISSES) {
+                this.entry = new Entry(layout, index, first);
             }
             return map.write(index, value, num);
         }
+        Slot<?> inherited = null;
         if (!isAbsentFromPrototypes(object)) {
-            return false;
+            inherited = findInherited(object);
+            if (inherited == null
+                    || inherited.getClass() != StandardSlot.class
+                    || !isWritable(inherited)) {
+                return false;
+            }
         }
         ObjectLayout next = layout.with(name, true);
         if (next == null) {
@@ -317,11 +414,17 @@ final class PropertySite {
                             layout,
                             next,
                             object.prototypeObject,
+                            inherited,
                             SlotMapOwner.bindingsVersion,
                             addition.misses + 1);
         }
         map.append(object, next, value, num);
         return true;
+    }
+
+    /** Returns whether a property of a prototype lets objects have their own, if it isn't null. */
+    private static boolean isWritable(Slot<?> inherited) {
+        return inherited == null || (inherited.getAttributes() & ScriptableObject.READONLY) == 0;
     }
 
     private boolean isAbsentFromPrototypes(ScriptableObject object) {

@@ -41,10 +41,12 @@ final class ScopeSlotMap implements SlotMap<VarScope> {
         return index < 0 ? Scriptable.NOT_FOUND : get(index);
     }
 
-    private Object get(int index) {
+    /** Returns the value of a variable, or NOT_FOUND. */
+    Object get(int index) {
         Object value = values[index];
         if (value == NUMBER) {
-            return ScriptRuntime.wrapNumber(nums[index]);
+            double[] nums = this.nums;
+            return ScriptRuntime.wrapNumber(nums == null ? 0 : nums[index]);
         }
         return value instanceof StandardSlot ? ((StandardSlot<?>) value).stored() : value;
     }

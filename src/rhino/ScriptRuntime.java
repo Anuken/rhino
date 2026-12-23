@@ -420,6 +420,11 @@ public class ScriptRuntime {
         }
     }
 
+    /** Like {@link #wrapNumber}, for results that are rarely kept, as it's easier to optimize. */
+    static Double wrapResult(double x) {
+        return Double.isNaN(x) ? NaNobj : Double.valueOf(x);
+    }
+
     public static Number wrapNumber(double x) {
         int i = (int) x;
         if (i == x && i >= DoubleCache.MIN && i <= DoubleCache.MAX && (i != 0 || 1 / x > 0)) {
@@ -3123,6 +3128,31 @@ public class ScriptRuntime {
         Object thisObj = cx.lookupThis;
         cx.lookupThis = null;
         return thisObj;
+    }
+
+    /**
+     * Like {@link #takeLookupThis(Context)}, for compiled code, whose lookups only leave a this
+     * object that isn't the usual one. Storing every object in the context would be slow, as
+     * garbage collectors have to track references to new objects from old ones.
+     */
+    public static Object takeLookupThis(Object usualThis, Context cx) {
+        Object thisObj = cx.lookupThis;
+        if (thisObj == null) {
+            return usualThis;
+        }
+        cx.lookupThis = null;
+        return thisObj;
+    }
+
+    /**
+     * Returns the target of a call for {@link #takeLookupThis(Object, Context)} with the usual this
+     * object. A stack overflow can have left another one in the context.
+     */
+    protected static Object withUsualThis(Object target, Context cx) {
+        if (cx.lookupThis != null) {
+            cx.lookupThis = null;
+        }
+        return target;
     }
 
     /*

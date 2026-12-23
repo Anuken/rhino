@@ -40,10 +40,14 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
     private static final int ASYNC_FLAG = 1 << 16;
     private static final int ASYNC_GENERATOR_FLAG = 1 << 17;
 
+    private static final int MAX_INSTANCE_SIZE = 32;
+
     private final JSCode<T> code;
     private final JSCode<T> constructor;
     // the trees of the code and the constructor if they are plain interpreted code, or null
     private final TreeFunction tree, constructorTree;
+    // number of properties that objects constructed by this function got
+    private int instanceSize = 4;
     private ScopeLayout activationLayout;
 
     /** For some functions of Math, what {@link NativeMath#apply} needs to run it, otherwise 0. */
@@ -233,6 +237,23 @@ public final class JSDescriptor<T extends ScriptOrFn<T>> implements DebuggableSc
     /** Returns the tree that constructs objects, or null if any other code does. */
     TreeFunction getConstructorTree() {
         return constructorTree;
+    }
+
+    /** Returns an object for this function to construct. */
+    NativeObject newInstance(Context cx) {
+        return cx.useThreadSafeObjects()
+                ? new NativeObject()
+                : new NativeObject(new ObjectSlotMap(instanceSize));
+    }
+
+    /** Called with the result of {@link #newInstance}, or null, once it is constructed. */
+    void finishInstance(Scriptable object) {
+        if (object instanceof NativeObject) {
+            ObjectSlotMap map = ((NativeObject) object).objectMap;
+            if (map != null && map.size() > instanceSize) {
+                instanceSize = Math.min(map.size(), MAX_INSTANCE_SIZE);
+            }
+        }
     }
 
     public List<JSDescriptor<JSFunction>> getNestedFunctions() {

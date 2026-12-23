@@ -86,6 +86,35 @@ class AdapterFactoryTest {
     }
 
     @Test
+    void superOfDefaultMethods() {
+        String b = "b(){ return this.super$b() + 10; }";
+        assertBoth("11", "F.callB(new JavaAdapter(F.WithDefault, {a: () => 5, " + b + "}))");
+        // inherited by the superclass
+        assertBoth("11", "F.callB(new JavaAdapter(F.HasDefault, {" + b + "}))");
+        // implemented by the superclass, but declared by an interface of the adapter too
+        assertBoth(
+                "13",
+                "F.callA(new JavaAdapter(F.HasDefault, F.WithDefault,"
+                        + " {a(){ return this.super$a() + 10; }}))");
+        // an abstract method of another interface doesn't hide it
+        assertBoth(
+                "11,11",
+                "var o = {a: () => 5, "
+                        + b
+                        + "};"
+                        + "F.callB(new JavaAdapter(F.Undefault, F.WithDefault, o)) + ','"
+                        + " + F.callB(new JavaAdapter(F.WithDefault, F.Undefault, o))");
+        assertBoth(
+                "undefined",
+                "typeof new JavaAdapter(F.Undefault, {a: () => 5, b: () => 1}).super$b");
+        assertBoth(
+                "7",
+                "new JavaAdapter(F.Sized,"
+                        + " {size(a, b){ return this.super$size(a, b) * 2 + 1; }}).size(1, 2)");
+        assertTrue(factory.superCalls > 0);
+    }
+
+    @Test
     void classNamesAndCaching() {
         String name =
                 MindustryScripts.eval(

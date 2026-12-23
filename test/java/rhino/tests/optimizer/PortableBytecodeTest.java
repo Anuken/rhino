@@ -43,6 +43,9 @@ public class PortableBytecodeTest {
     private static final int CONSTANT_DYNAMIC = 17;
     private static final int CONSTANT_INVOKE_DYNAMIC = 18;
 
+    /** The oldest supported version of Android. */
+    private static final int MIN_API = 26;
+
     private static Map<String, byte[]> classes;
 
     @BeforeAll
@@ -80,6 +83,8 @@ public class PortableBytecodeTest {
             data[7] = 48;
 
             DexOptions dexOptions = new DexOptions();
+            // super$ methods of default methods need at least 24
+            dexOptions.minSdkVersion = MIN_API;
             DexFile dexFile = new DexFile(dexOptions);
             DirectClassFile classFile =
                     new DirectClassFile(data, e.getKey().replace('.', '/') + ".class", true);
@@ -102,7 +107,7 @@ public class PortableBytecodeTest {
     }
 
     @Test
-    void d8DexesGeneratedClassesForApi21(@TempDir Path dir) throws Exception {
+    void d8DexesGeneratedClassesForMinApi(@TempDir Path dir) throws Exception {
         File sdk = androidSdk();
         File d8 = newest(new File(sdk, "build-tools"), "d8");
         File androidJar = newest(new File(sdk, "platforms"), "android.jar");
@@ -111,7 +116,7 @@ public class PortableBytecodeTest {
         List<String> command = new ArrayList<>();
         command.add(d8.getPath());
         command.add("--min-api");
-        command.add("21");
+        command.add(String.valueOf(MIN_API));
         command.add("--lib");
         command.add(androidJar.getPath());
         for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
@@ -200,12 +205,14 @@ public class PortableBytecodeTest {
                     + "var t = tail(4); t.next(); var tv = t.next(5).value;\n"
                     + "var adapted = new JavaAdapter(java.util.ArrayList, java.lang.Runnable, {"
                     + " size: function() { return 42; }, run: function() {} });\n"
+                    + "var reversed = new JavaAdapter(java.util.Comparator, {compare: (a, b) => a - b,"
+                    + " reversed() { return this.super$reversed(); }}).reversed();\n"
                     + "var bigs = big0().length + big"
                         + (functions - 1)
                         + "()[89];\n"
                         + "[c.value, sum, m, w, Object.keys(rest).join(''), arr.join(','), opt, s,"
                         + " eq, err, sw, derived.area(), Shape.of(2).area(), tag`a${1}b${2}c`, tv,"
-                        + " bigs, K + arr.length, ~~(-7 / 2) >>> 0, adapted.size(),"
+                        + " bigs, K + arr.length, ~~(-7 / 2) >>> 0, adapted.size(), reversed.compare(1, 3),"
                         + " Point3.of(...[2]).x, Math.max(...arr)].join(';');\n");
         return src.toString();
     }

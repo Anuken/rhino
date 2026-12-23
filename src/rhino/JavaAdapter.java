@@ -342,11 +342,10 @@ public final class JavaAdapter {
             generatedMethods.put(method.getName(), 0);
             // if a method was overridden, generate a "super$method"
             // which lets the delegate call the superclass' version.
-            if (override.hasSuper) {
+            if (override.superType != null) {
                 generateSuper(
                         cfw,
-                        adapterName,
-                        superName,
+                        override.superType,
                         method.getName(),
                         getMethodSignature(method, argTypes),
                         argTypes,
@@ -371,12 +370,15 @@ public final class JavaAdapter {
     static final class AdapterMethod {
         final Method method;
 
-        /** Whether the superclass implements it, so the adapter has a super$ method for it. */
-        final boolean hasSuper;
+        /**
+         * The superclass or the interface of the adapter that implements it, so that the adapter
+         * has a super$ method for it, or null if it's abstract.
+         */
+        final Class<?> superType;
 
-        AdapterMethod(Method method, boolean hasSuper) {
+        AdapterMethod(Method method, Class<?> superType) {
             this.method = method;
-            this.hasSuper = hasSuper;
+            this.superType = superType;
         }
     }
 
@@ -387,25 +389,43 @@ public final class JavaAdapter {
             Map<String, Integer> functionNames, Class<?> superClass, Class<?>[] interfaces) {
         List<AdapterMethod> overrides = new ArrayList<>();
         HashSet<String> generated = new HashSet<>();
-        int interfacesCount = interfaces == null ? 0 : interfaces.length;
+
+        // The superclass comes first, because its methods win over the defaults of interfaces.
+        for (Method method : getOverridableMethods(superClass)) {
+            // if a method is marked abstract, must implement it or the
+            // resulting class won't be instantiable. otherwise, if the object
+            // has a property of the same name, then an override is intended.
+            boolean isAbstractMethod = Modifier.isAbstract(method.getModifiers());
+            if ((isAbstractMethod || functionNames.containsKey(method.getName()))
+                    && generated.add(getMethodKey(method))) {
+                overrides.add(new AdapterMethod(method, isAbstractMethod ? null : superClass));
+            }
+        }
+        if (interfaces == null) {
+            return overrides;
+        }
+
+        // Default methods keep their implementation unless the object overrides them. They come
+        // before abstract ones of other interfaces, so that super$ finds them.
+        for (Class<?> type : interfaces) {
+            for (Method method : type.getMethods()) {
+                if (method.isDefault()
+                        && functionNames.containsKey(method.getName())
+                        && generated.add(getMethodKey(method))) {
+                    overrides.add(new AdapterMethod(method, type));
+                }
+            }
+        }
 
         // methods to satisfy all specified interfaces.
-        for (int i = 0; i < interfacesCount; i++) {
-            for (Method method : interfaces[i].getMethods()) {
-                int mods = method.getModifiers();
-                // interfaces[i] is an interface, so a non-abstract instance method is a default
-                // one; it keeps its implementation unless the object overrides it
-                if (Modifier.isStatic(mods)
-                        || Modifier.isFinal(mods)
-                        || (!Modifier.isAbstract(mods)
-                                && !functionNames.containsKey(method.getName()))) {
+        for (Class<?> type : interfaces) {
+            for (Method method : type.getMethods()) {
+                if (!Modifier.isAbstract(method.getModifiers())) {
                     continue;
                 }
-                String methodName = method.getName();
-                Class<?>[] argTypes = method.getParameterTypes();
-                if (!functionNames.containsKey(methodName)) {
+                if (!functionNames.containsKey(method.getName())) {
                     try {
-                        superClass.getMethod(methodName, argTypes);
+                        superClass.getMethod(method.getName(), method.getParameterTypes());
                         // The class we're extending implements this method and
                         // the JavaScript object doesn't have an override. See
                         // bug 61226.
@@ -415,24 +435,9 @@ public final class JavaAdapter {
                     }
                 }
                 // only one instance of a particular method/signature.
-                if (generated.add(methodName + getMethodSignature(method, argTypes))) {
-                    overrides.add(new AdapterMethod(method, false));
+                if (generated.add(getMethodKey(method))) {
+                    overrides.add(new AdapterMethod(method, null));
                 }
-            }
-        }
-
-        // Now, go through the superclass's methods, checking for abstract
-        // methods or additional methods to override.
-        for (Method method : getOverridableMethods(superClass)) {
-            // if a method is marked abstract, must implement it or the
-            // resulting class won't be instantiable. otherwise, if the object
-            // has a property of the same name, then an override is intended.
-            boolean isAbstractMethod = Modifier.isAbstract(method.getModifiers());
-            String methodName = method.getName();
-            if ((isAbstractMethod || functionNames.containsKey(methodName))
-                    && generated.add(
-                            methodName + getMethodSignature(method, method.getParameterTypes()))) {
-                overrides.add(new AdapterMethod(method, !isAbstractMethod));
             }
         }
         return overrides;
@@ -458,8 +463,7 @@ public final class JavaAdapter {
         Method[] methods = c.isInterface() ? c.getMethods() : c.getDeclaredMethods();
 
         for (Method method : methods) {
-            String methodKey =
-                    method.getName() + getMethodSignature(method, method.getParameterTypes());
+            String methodKey = getMethodKey(method);
             if (skip.contains(methodKey)) continue; // skip this method
             int mods = method.getModifiers();
             if (Modifier.isStatic(mods)) continue;
@@ -1010,13 +1014,12 @@ public final class JavaAdapter {
 
     /**
      * Generates a method called "super$methodName()" which can be called from JavaScript that is
-     * equivalent to calling "super.methodName()" from Java. Eventually, this may be supported
-     * directly in JavaScript.
+     * equivalent to calling "super.methodName()" or "Interface.super.methodName()" from Java.
+     * Eventually, this may be supported directly in JavaScript.
      */
     private static void generateSuper(
             ClassFileWriter cfw,
-            String genName,
-            String superName,
+            Class<?> superType,
             String methodName,
             String methodSignature,
             Class<?>[] parms,
@@ -1032,8 +1035,13 @@ public final class JavaAdapter {
             paramOffset += generatePushParam(cfw, paramOffset, parm);
         }
 
-        // call the superclass implementation of the method.
-        cfw.addInvoke(ByteCode.INVOKESPECIAL, superName, methodName, methodSignature);
+        // call the inherited implementation of the method.
+        String superName = superType.getName().replace('.', '/');
+        if (superType.isInterface()) {
+            cfw.addInvokeSpecialInterface(superName, methodName, methodSignature);
+        } else {
+            cfw.addInvoke(ByteCode.INVOKESPECIAL, superName, methodName, methodSignature);
+        }
 
         // now, handle the return type appropriately.
         if (!returnType.equals(Void.TYPE)) {
@@ -1042,6 +1050,10 @@ public final class JavaAdapter {
             cfw.add(ByteCode.RETURN);
         }
         cfw.stopMethod((short) (paramOffset + 1));
+    }
+
+    private static String getMethodKey(Method method) {
+        return method.getName() + getMethodSignature(method, method.getParameterTypes());
     }
 
     /** Returns a fully qualified method name concatenated with its signature. */

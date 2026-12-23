@@ -92,6 +92,13 @@ public class NativeObject extends ScriptableObject implements Map {
                         .build();
     }
 
+    public NativeObject() {}
+
+    /** Creates an object that starts with this map, or if null, with one created later. */
+    NativeObject(ObjectSlotMap map) {
+        super(map);
+    }
+
     static JSFunction init(Context cx, VarScope s, boolean sealed) {
         var desc = cx.version >= Context.VERSION_ES6 ? ES6_DESCRIPTOR : LEGACY_DESCRIPTOR;
         return desc.buildConstructor(cx, s, new NativeObject(), sealed);

@@ -121,6 +121,44 @@ public final class OptRuntime extends ScriptRuntime {
 
     // Operations of sites (see DynamicOp), which are created when they first run
 
+    /**
+     * See {@link ScriptRuntime#getValueCallTarget}. This only leaves a this object in the context
+     * if it isn't undefined.
+     */
+    public static Object getUsualCallTarget(Object value, Context cx, boolean isOptional) {
+        return value instanceof Callable
+                ? withUsualThis(value, cx)
+                : getValueCallTarget(value, cx, isOptional);
+    }
+
+    /** See {@link CodeSite#fillLiteral}. */
+    public static void fillLiteral(
+            Scriptable object,
+            Object[] values,
+            CodeSite[] sites,
+            int index,
+            String names,
+            Context cx,
+            VarScope scope) {
+        CodeSite.get(sites, index, null).fillLiteral(object, values, names, cx, scope);
+    }
+
+    public static Object propIncrement(
+            Object object,
+            Context cx,
+            VarScope scope,
+            int mask,
+            CodeSite[] sites,
+            int index,
+            String name) {
+        return CodeSite.get(sites, index, name).propIncrement(object, cx, scope, mask);
+    }
+
+    public static Object nameIncrement(
+            VarScope scope, Context cx, int mask, CodeSite[] sites, int index, String name) {
+        return CodeSite.get(sites, index, name).nameIncrement(scope, cx, mask);
+    }
+
     public static Object propGet(
             Object object,
             Context cx,

@@ -814,6 +814,14 @@ public class NativeArray extends ScriptableObject implements List {
         return length;
     }
 
+    /** Returns the length as an Integer if it fits, which compiled code compares faster. */
+    Object getLengthAsNumber() {
+        if (length < Integer.MAX_VALUE) {
+            return (int) length;
+        }
+        return (double) length;
+    }
+
     /**
      * @deprecated Use {@link #getLength()} instead.
      */
@@ -1275,6 +1283,20 @@ public class NativeArray extends ScriptableObject implements List {
 
     private static Object js_push(
             Context cx, JSFunction f, Object nt, VarScope s, Object thisObj, Object[] args) {
+        // kept small so that it gets inlined
+        if (thisObj instanceof NativeArray && args.length == 1) {
+            NativeArray array = (NativeArray) thisObj;
+            Object[] dense = array.dense;
+            if (array.denseOnly && array.length < dense.length) {
+                dense[(int) array.length++] = args[0];
+                array.modCount++;
+                return ScriptRuntime.wrapResult(array.length);
+            }
+        }
+        return pushAll(cx, f, thisObj, args);
+    }
+
+    private static Object pushAll(Context cx, JSFunction f, Object thisObj, Object[] args) {
         Scriptable o = ScriptRuntime.toObject(cx, f.getDeclarationScope(), thisObj);
 
         if (o instanceof NativeArray) {
@@ -1284,7 +1306,7 @@ public class NativeArray extends ScriptableObject implements List {
                     na.dense[(int) na.length++] = arg;
                     na.modCount++;
                 }
-                return ScriptRuntime.wrapNumber((double) na.length);
+                return ScriptRuntime.wrapResult((double) na.length);
             }
         }
         long length = getLengthProperty(cx, o);

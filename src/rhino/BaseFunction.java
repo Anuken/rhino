@@ -734,14 +734,19 @@ public class BaseFunction extends ScriptableObject implements Function {
      * #call} unless they are already set.
      */
     public Scriptable createObject(Context cx, VarScope scope) {
-        Scriptable newInstance = new NativeObject();
+        Scriptable newInstance = newInstance(cx);
         newInstance.setPrototype(getClassPrototype());
         newInstance.setParentScope(getParentScope());
         return newInstance;
     }
 
+    /** Returns an object without properties for {@link #createObject}. */
+    NativeObject newInstance(Context cx) {
+        return new NativeObject();
+    }
+
     public Scriptable createObject(Context cx, VarScope scope, Object nt) {
-        Scriptable newInstance = new NativeObject();
+        Scriptable newInstance = newInstance(cx);
         Object proto;
         if (nt instanceof JSFunction) {
             proto = ((JSFunction) nt).getPrototypeProperty();

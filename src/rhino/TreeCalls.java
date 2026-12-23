@@ -492,7 +492,6 @@ final class TreeCalls {
                 }
             }
             Scriptable object = function.createObject(f.cx, f.scope);
-            ObjectSlotMap map = code.prepareInstance(object);
             if (function.getDescriptor().isClassConstructor()) {
                 ClassRuntime.initializeInstance(f.cx, f.scope, object, function);
             }
@@ -505,7 +504,7 @@ final class TreeCalls {
                             object,
                             array,
                             function);
-            code.finishInstance(map);
+            function.getDescriptor().finishInstance(object);
             return result instanceof Scriptable && !Undefined.isUndefined(result) ? result : object;
         }
     }

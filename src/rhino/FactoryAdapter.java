@@ -21,7 +21,7 @@ import rhino.lc.type.TypeInfoFactory;
 /**
  * An adapter class made by {@link JavaAdapter#adapterFactory} for one superclass, set of
  * interfaces and set of function names. It behaves like a generated adapter: overrides call the
- * JavaScript functions, and "this" has a super$ method for each override of a superclass method.
+ * JavaScript functions, and "this" has a super$ method for each override of an implemented method.
  */
 final class FactoryAdapter {
     private static final Map<JavaAdapter.JavaAdapterSignature, FactoryAdapter> adapters =
@@ -78,7 +78,7 @@ final class FactoryAdapter {
             for (int a = 0; a < parameterTypes[i].length; a++) {
                 if (!parameterTypes[i][a].isPrimitive()) wrappedArgs[i] |= 1L << a;
             }
-            if (methods.get(i).hasSuper) {
+            if (methods.get(i).superType != null) {
                 String name = "super$" + method.getName();
                 List<ExecutableBox> overloads = superMethods.get(name);
                 if (overloads == null) {

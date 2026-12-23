@@ -873,6 +873,26 @@ public class ClassFileWriter {
     }
 
     public void addInvoke(int theOpCode, String className, String methodName, String methodType) {
+        addInvoke(
+                theOpCode,
+                className,
+                methodName,
+                methodType,
+                theOpCode == ByteCode.INVOKEINTERFACE);
+    }
+
+    /** Adds a call of a default method like Interface.super.method(), for a direct superinterface. */
+    public void addInvokeSpecialInterface(
+            String interfaceName, String methodName, String methodType) {
+        addInvoke(ByteCode.INVOKESPECIAL, interfaceName, methodName, methodType, true);
+    }
+
+    private void addInvoke(
+            int theOpCode,
+            String className,
+            String methodName,
+            String methodType,
+            boolean isInterface) {
         if (DEBUGCODE) {
             if (DEBUGCODEORIGINS) {
                 printOrigin();
@@ -902,17 +922,15 @@ public class ClassFileWriter {
             case ByteCode.INVOKEINTERFACE:
                 {
                     addToCodeBuffer(theOpCode);
+                    addToCodeInt16(
+                            isInterface
+                                    ? itsConstantPool.addInterfaceMethodRef(
+                                            className, methodName, methodType)
+                                    : itsConstantPool.addMethodRef(
+                                            className, methodName, methodType));
                     if (theOpCode == ByteCode.INVOKEINTERFACE) {
-                        int ifMethodRefIndex =
-                                itsConstantPool.addInterfaceMethodRef(
-                                        className, methodName, methodType);
-                        addToCodeInt16(ifMethodRefIndex);
                         addToCodeBuffer(parameterCount + 1);
                         addToCodeBuffer(0);
-                    } else {
-                        int methodRefIndex =
-                                itsConstantPool.addMethodRef(className, methodName, methodType);
-                        addToCodeInt16(methodRefIndex);
                     }
                 }
                 break;
