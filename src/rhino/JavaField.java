@@ -11,7 +11,7 @@ import rhino.lc.type.TypeInfo;
 
 /** A Java field. The subclasses for each type avoid boxing. */
 class JavaField extends JavaMember {
-    private static final boolean IS_ROBOVM = Kit.classOrNull("org.robovm.rt.VM") != null;
+    static final boolean IS_ROBOVM = Kit.classOrNull("org.robovm.rt.VM") != null;
 
     final Field field;
     final TypeInfo type;

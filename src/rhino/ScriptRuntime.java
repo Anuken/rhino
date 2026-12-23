@@ -420,8 +420,16 @@ public class ScriptRuntime {
         }
     }
 
-    /** Like {@link #wrapNumber}, for results that are rarely kept, as it's easier to optimize. */
-    static Double wrapResult(double x) {
+    private static final boolean IS_ROBOVM = JavaField.IS_ROBOVM;
+
+    /**
+     * Like {@link #wrapNumber}, for results that are rarely kept, as JIT compilers can remove the
+     * new object. RoboVM can't, so it uses the cache.
+     */
+    static Number wrapResult(double x) {
+        if (IS_ROBOVM) {
+            return wrapNumber(x);
+        }
         return Double.isNaN(x) ? NaNobj : Double.valueOf(x);
     }
 
